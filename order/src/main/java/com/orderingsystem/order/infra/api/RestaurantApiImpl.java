@@ -52,6 +52,9 @@ public class RestaurantApiImpl implements RestaurantApi {
         } catch (ReadTimeoutException | WebClientRequestException e) {
             log.error("레스토랑 서비스 응답 지연/네트워크 오류, Saga Id : {}, error : {} ", sagaId, e.toString());
             throw new ResponseStatusException(SERVICE_UNAVAILABLE, "레스토랑 서비스 응답 지연/네트워크 오류");
+        } catch (IllegalStateException e) {
+            log.error("레스토랑 서비스 응답 시간 초과. SagaId : [{}], error : {}", sagaId, e.toString());
+            throw new ResponseStatusException(SERVICE_UNAVAILABLE, "레스토랑 서비스 응답 지연/네트워크 오류");
         }
     }
 
