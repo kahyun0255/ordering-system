@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -125,10 +126,10 @@ public class RedisStockRepository implements StockCachePort {
     }
 
     @Override
-    public void confirm(Map<Object, Object> history, UUID sagaId, UUID orderId) {
+    public boolean confirm(Map<Object, Object> history, UUID sagaId, UUID orderId) {
         if (history == null || history.isEmpty()) {
-            log.warn("재고 예약 내역이 존재하지 않습니다. sagaId={}", sagaId);
-            return;
+            log.warn("재고 예약 내역이 존재하지 않습니다. sagaId : [{}]", sagaId);
+            return false;
         }
 
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
@@ -138,11 +139,14 @@ public class RedisStockRepository implements StockCachePort {
         List<String> keys = new ArrayList<>();
         List<String> args = new ArrayList<>();
 
+        keys.add(historyKey(sagaId));
+        keys.add(reservationExpiryKey);
+        args.add(sagaId.toString());
+
         history.forEach((productId, quantityStr) -> {
             UUID pid = UUID.fromString(productId.toString());
             keys.add(stockKey(pid));
             keys.add(reserveKey(pid));
-            keys.add(historyKey(sagaId));
             args.add(quantityStr.toString());
         });
 
@@ -151,19 +155,19 @@ public class RedisStockRepository implements StockCachePort {
         if (result == null || result == -1) {
             throw new IllegalStateException("재고 데이터가 존재하지 않습니다. " + history.keySet());
         }
+        if (result == 0) {
+            log.warn("이미 확정되었거나 해제된 재고 예약입니다. SagaId : [{}]", sagaId);
+            return false;
+        }
 
         redisTemplate.opsForHash().putAll(confirmedKey(orderId), history);
 
         log.info("{} 주문 예약 확정 완료. Redis 실제 재고 차감 및 예약 해제", sagaId);
+        return true;
     }
 
     @Override
     public void cancelReservation(Map<Object, Object> history, UUID sagaId) {
-        if (history == null || history.isEmpty()) {
-            log.warn("재고 예약 내역이 존재하지 않습니다. sagaId={}", sagaId);
-            return;
-        }
-
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
         script.setScriptText(cancelReservationLua);
         script.setResultType(Long.class);
@@ -171,21 +175,39 @@ public class RedisStockRepository implements StockCachePort {
         List<String> keys = new ArrayList<>();
         List<String> args = new ArrayList<>();
 
-        history.forEach((productId, quantityStr) -> {
-            UUID pid = UUID.fromString(productId.toString());
-            keys.add(reserveKey(pid));
-            keys.add(historyKey(sagaId));
-            args.add(quantityStr.toString());
-        });
+        keys.add(historyKey(sagaId));
+        keys.add(reservationExpiryKey);
+        args.add(sagaId.toString());
+
+        if (history != null) {
+            history.forEach((productId, quantityStr) -> {
+                keys.add(reserveKey(UUID.fromString(productId.toString())));
+                args.add(quantityStr.toString());
+            });
+        }
 
         Long result = redisTemplate.execute(script, keys, args.toArray());
 
-        if (result == null || result == -1) {
-            throw new IllegalStateException("재고 데이터가 존재하지 않습니다. " + history.keySet());
+        if (result == null || result == 0) {
+            log.info("해제할 재고 예약이 없습니다. 이미 확정되었거나 해제된 예약입니다. SagaId : [{}]", sagaId);
+            return;
         }
 
         log.info("{} 주문 예약 취소 완료. Redis 예약 수량 복구 및 히스토리 삭제.", sagaId);
     }
+
+    @Override
+    public List<UUID> findExpiredReservations(long nowEpochSecond, int limit) {
+        Set<String> sagaIds = redisTemplate.opsForZSet()
+                .rangeByScore(reservationExpiryKey, 0, nowEpochSecond, 0, limit);
+
+        if (sagaIds == null || sagaIds.isEmpty()) {
+            return List.of();
+        }
+
+        return sagaIds.stream().map(UUID::fromString).toList();
+    }
+
 
     @Override
     public Map<Object, Object> getConfirmed(UUID orderId) {

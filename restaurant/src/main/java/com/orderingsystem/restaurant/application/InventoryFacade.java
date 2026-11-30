@@ -2,6 +2,7 @@ package com.orderingsystem.restaurant.application;
 
 import com.orderingsystem.restaurant.application.dto.request.ProductRequest;
 import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -28,7 +29,10 @@ public class InventoryFacade {
             return;
         }
 
-        stockCachePort.confirm(history, sagaId, orderId);
+        if (!stockCachePort.confirm(history, sagaId, orderId)) {
+            return;
+        }
+
         inventoryService.confirm(history);
     }
 
@@ -71,4 +75,20 @@ public class InventoryFacade {
         inventoryService.restore(confirmed);
         stockCachePort.restoreConfirmed(confirmed, orderId);
     }
+
+    public int releaseExpiredReservations(long nowEpochSecond, int limit) {
+        List<UUID> expiredSagaIds = stockCachePort.findExpiredReservations(nowEpochSecond, limit);
+
+        for (UUID sagaId : expiredSagaIds) {
+            try {
+                log.info("재고 예약 유효시간이 지나 예약을 해제합니다. SagaId : [{}]", sagaId);
+                cancelReservation(sagaId);
+            } catch (Exception e) {
+                log.error("만료된 재고 예약 해제에 실패했습니다. SagaId : [{}]", sagaId, e);
+            }
+        }
+
+        return expiredSagaIds.size();
+    }
+
 }

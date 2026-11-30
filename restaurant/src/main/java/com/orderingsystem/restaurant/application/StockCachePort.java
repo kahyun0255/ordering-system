@@ -1,5 +1,6 @@
 package com.orderingsystem.restaurant.application;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -9,9 +10,11 @@ public interface StockCachePort {
 
     Map<Object, Object> getHistory(UUID sagaId);
 
-    void confirm(Map<Object, Object> history, UUID sagaId, UUID orderId);
+    boolean confirm(Map<Object, Object> history, UUID sagaId, UUID orderId);
 
     void cancelReservation(Map<Object, Object> history, UUID sagaId);
+
+    List<UUID> findExpiredReservations(long nowEpochSecond, int limit);
 
     Map<Object, Object> getConfirmed(UUID orderId);
 

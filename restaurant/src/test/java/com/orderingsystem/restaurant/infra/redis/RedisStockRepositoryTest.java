@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orderingsystem.common.util.RedisTransaction;
+import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,6 +66,12 @@ class RedisStockRepositoryTest {
 
     @Value("${key.reservation-expiry}")
     private String reservationExpiryKey;
+
+    @Value("${stock.reserve.ttl-second}")
+    private long reserveTtl;
+
+    @Value("${stock.reserve.history-ttl-second}")
+    private long historyTtl;
 
     private UUID productId;
     private UUID productId2;
@@ -188,10 +196,12 @@ class RedisStockRepositoryTest {
         Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
 
         //when
-        redisStockRepository.confirm(history, sagaId, orderId);
+        boolean confirmed = redisStockRepository.confirm(history, sagaId, orderId);
 
         //then
+        assertThat(confirmed).isFalse();
         assertThat(redisTemplate.hasKey(historyKey + sagaId)).isFalse();
+        assertThat(redisTemplate.hasKey(confirmedKey+orderId)).isFalse();
     }
 
     @DisplayName("재고 키가 존재하지 않으면 예외가 발생한다.")
@@ -219,6 +229,7 @@ class RedisStockRepositoryTest {
 
         redisTemplate.opsForHash().put(historyKey + sagaId, productId.toString(), "3");
         redisTemplate.opsForHash().put(historyKey + sagaId, productId2.toString(), "5");
+        redisTemplate.opsForZSet().add(reservationExpiryKey, sagaId.toString(), 100);
 
         Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
 
@@ -232,6 +243,8 @@ class RedisStockRepositoryTest {
         assertThat(reserved2).isEqualTo("5");
 
         assertThat(redisTemplate.hasKey(historyKey + sagaId)).isFalse();
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString())).isNull();
+        assertThat(redisTemplate.hasKey(sagaId.toString())).isFalse();
     }
 
     @DisplayName("재고 업데이트시 Redis에 기존 상품이 존재하지 않으면 새로운 수량이 반영된다.")
@@ -392,6 +405,222 @@ class RedisStockRepositoryTest {
         //then
         assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("3");
         assertThat(redisTemplate.opsForHash().get(historyKey + sagaId, productId.toString())).isEqualTo("3");
+    }
+
+    @DisplayName("예약에 성공하면 만료 시각은 지금부터 예약 유효 시간 뒤로 등록되고, history는 그보다 길게 유지되며, 예약 수량 키에는 TTL이 없다.")
+    @Test
+    void shouldRegisterExpiryAfterReserveTtl_whenReserveSucceeds() {
+        //given
+        long before = Instant.now().getEpochSecond();
+
+        //when
+        redisStockRepository.reserve(Map.of(productId, 3), sagaId);
+
+        //then
+        long after = Instant.now().getEpochSecond();
+        Double expireAt = redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString());
+        assertThat(expireAt).isBetween((double) (before + reserveTtl), (double) (after + reserveTtl));
+
+        assertThat(redisTemplate.getExpire(historyKey + sagaId))
+                .isGreaterThan(reserveTtl)
+                .isLessThanOrEqualTo(historyTtl);
+        assertThat(redisTemplate.getExpire(reserveKey + productId)).isEqualTo(-1L);
+    }
+
+    @DisplayName("같은 sagaId로 다시 예약해도 예약 만료 시각이 연장되지 않는다.")
+    @Test
+    void shouldNotExtendExpiry_whenSameSagaIdIsReservedAgain() {
+        //given
+        redisStockRepository.reserve(Map.of(productId, 3), sagaId);
+        redisTemplate.opsForZSet().add(reservationExpiryKey, sagaId.toString(), 100);
+
+        //when
+        redisStockRepository.reserve(Map.of(productId, 3), sagaId);
+
+        //then
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString())).isEqualTo(100.0);
+    }
+
+    @DisplayName("예약을 확정하면 true를 반환하고 만료 목록에서 제거된다.")
+    @Test
+    void shouldReturnTrueAndRemoveExpiry_whenConfirmSucceeds() {
+        //given
+        redisStockRepository.reserve(Map.of(productId, 3), sagaId);
+        Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
+
+        //when
+        boolean confirmed = redisStockRepository.confirm(history, sagaId, orderId);
+
+        //then
+        assertThat(confirmed).isTrue();
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("7");
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("0");
+        assertThat(redisTemplate.hasKey(historyKey + sagaId)).isFalse();
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString())).isNull();
+        assertThat(redisTemplate.opsForHash().get(confirmedKey + orderId, productId.toString())).isEqualTo("3");
+    }
+
+    @DisplayName("history를 읽은 뒤 예약이 먼저 해제되면 확정은 false를 반환하고 재고를 차감하지 않는다.")
+    @Test
+    void shouldReturnFalseAndNotDecreaseStock_whenReservationIsCancelledAfterHistoryIsRead() {
+        //given
+        redisStockRepository.reserve(Map.of(productId, 2), sagaId);
+        Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
+        redisStockRepository.cancelReservation(history, sagaId);
+
+        //when
+        boolean confirmed = redisStockRepository.confirm(history, sagaId, orderId);
+
+        //then
+        assertThat(confirmed).isFalse();
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("10");
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("0");
+        assertThat(redisTemplate.hasKey(confirmedKey + orderId)).isFalse();
+    }
+
+    @DisplayName("history를 읽은 뒤 예약이 먼저 확정되면 해제는 다른 saga의 예약 수량을 줄이지 않는다.")
+    @Test
+    void shouldNotDecreaseOtherReservation_whenReservationIsConfirmedAfterHistoryIsRead() {
+        //given
+        UUID otherSagaId = UUID.randomUUID();
+        redisStockRepository.reserve(Map.of(productId, 3), otherSagaId);
+        redisStockRepository.reserve(Map.of(productId, 2), sagaId);
+        Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
+        redisStockRepository.confirm(history, sagaId, orderId);
+
+        //when
+        redisStockRepository.cancelReservation(history, sagaId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("8");
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("3");
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString())).isNull();
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, otherSagaId.toString())).isNotNull();
+    }
+
+    @DisplayName("같은 history로 확정을 두 번 요청해도 재고는 한 번만 차감된다.")
+    @Test
+    void shouldDecreaseStockOnce_whenConfirmIsCalledTwiceWithSameHistory() {
+        //given
+        redisStockRepository.reserve(Map.of(productId, 2), sagaId);
+        Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
+
+        //when
+        boolean first = redisStockRepository.confirm(history, sagaId, orderId);
+        boolean second = redisStockRepository.confirm(history, sagaId, orderId);
+
+        //then
+        assertThat(first).isTrue();
+        assertThat(second).isFalse();
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("8");
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("0");
+    }
+
+    @DisplayName("두 번째 상품의 예약 수량 키가 없으면 첫 번째 상품도 확정되지 않고 예약이 그대로 남는다.")
+    @Test
+    void shouldNotConfirmAnyProduct_whenSecondProductReservedKeyIsMissing() {
+        //given
+        redisTemplate.opsForValue().set(reserveKey + productId, "2");
+        redisTemplate.opsForHash().put(historyKey + sagaId, productId.toString(), "2");
+        redisTemplate.opsForHash().put(historyKey + sagaId, productId2.toString(), "1");
+        redisTemplate.opsForZSet().add(reservationExpiryKey, sagaId.toString(), 100);
+
+        Map<Object, Object> history = new LinkedHashMap<>();
+        history.put(productId.toString(), "2");
+        history.put(productId2.toString(), "1");
+
+        //when, then
+        assertThatThrownBy(() -> redisStockRepository.confirm(history, sagaId, orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("재고 데이터가 존재하지 않습니다.");
+
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("10");
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("2");
+        assertThat(redisTemplate.hasKey(historyKey + sagaId)).isTrue();
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString())).isEqualTo(100.0);
+        assertThat(redisTemplate.hasKey(confirmedKey + orderId)).isFalse();
+    }
+
+    @DisplayName("history가 이미 없으면 예약 해제는 만료 목록에서만 제거하고 예외 없이 끝난다.")
+    @Test
+    void shouldRemoveExpiryOnly_whenHistoryIsMissing() {
+        //given
+        redisTemplate.opsForValue().set(reserveKey + productId, "4");
+        redisTemplate.opsForZSet().add(reservationExpiryKey, sagaId.toString(), 100);
+
+        //when
+        redisStockRepository.cancelReservation(Map.of(), sagaId);
+
+        //then
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString())).isNull();
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("4");
+    }
+
+    @DisplayName("예약 수량 키가 없을 때 해제하면 예약 수량은 음수가 아니라 0이 된다.")
+    @Test
+    void shouldSetReservedToZero_whenReservedKeyIsMissing() {
+        //given
+        redisTemplate.opsForHash().put(historyKey + sagaId, productId.toString(), "3");
+        Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
+
+        //when
+        redisStockRepository.cancelReservation(history, sagaId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("0");
+        assertThat(redisTemplate.hasKey(historyKey + sagaId)).isFalse();
+    }
+
+    @DisplayName("만료 시각이 기준 시각 이하인 sagaId만 만료 시각 순서대로 조회된다.")
+    @Test
+    void shouldReturnOnlyExpiredSagaIdsInOrder_whenSomeReservationsAreNotExpired() {
+        //given
+        redisTemplate.delete(reservationExpiryKey);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        UUID notExpired = UUID.randomUUID();
+        redisTemplate.opsForZSet().add(reservationExpiryKey, second.toString(), 200);
+        redisTemplate.opsForZSet().add(reservationExpiryKey, notExpired.toString(), 300);
+        redisTemplate.opsForZSet().add(reservationExpiryKey, first.toString(), 100);
+
+        //when
+        List<UUID> expired = redisStockRepository.findExpiredReservations(200, 10);
+
+        //then
+        assertThat(expired).containsExactly(first, second);
+    }
+
+    @DisplayName("만료된 예약이 limit보다 많으면 limit 개수만 오래된 순서로 조회된다.")
+    @Test
+    void shouldReturnAtMostLimit_whenExpiredReservationsExceedLimit() {
+        //given
+        redisTemplate.delete(reservationExpiryKey);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        UUID third = UUID.randomUUID();
+        redisTemplate.opsForZSet().add(reservationExpiryKey, first.toString(), 100);
+        redisTemplate.opsForZSet().add(reservationExpiryKey, second.toString(), 200);
+        redisTemplate.opsForZSet().add(reservationExpiryKey, third.toString(), 300);
+
+        //when
+        List<UUID> expired = redisStockRepository.findExpiredReservations(300, 2);
+
+        //then
+        assertThat(expired).containsExactly(first, second);
+    }
+
+    @DisplayName("만료된 예약이 없으면 빈 리스트를 반환한다.")
+    @Test
+    void shouldReturnEmptyList_whenNoReservationIsExpired() {
+        //given
+        redisTemplate.delete(reservationExpiryKey);
+        redisTemplate.opsForZSet().add(reservationExpiryKey, sagaId.toString(), 300);
+
+        //when
+        List<UUID> expired = redisStockRepository.findExpiredReservations(299, 10);
+
+        //then
+        assertThat(expired).isEmpty();
     }
 
 }
