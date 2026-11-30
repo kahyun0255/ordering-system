@@ -48,7 +48,7 @@ public class InventoryFacade {
         }
 
         Map<Object, Object> history = stockCachePort.getHistory(sagaId);
-        if (history!=null &&!history.isEmpty()){
+        if (history != null && !history.isEmpty()) {
             stockCachePort.cancelReservation(history, sagaId);
             inventoryService.cancelReservation(orderId);
         }
@@ -58,10 +58,6 @@ public class InventoryFacade {
 
     public void cancelReservation(UUID sagaId) {
         Map<Object, Object> history = stockCachePort.getHistory(sagaId);
-        if (history == null) {
-            return;
-        }
-
         stockCachePort.cancelReservation(history, sagaId);
     }
 
