@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -133,6 +134,47 @@ class RestaurantApiImplTest {
         server = new MockWebServer();
         server.start();
         restaurantApi = new RestaurantApiImpl(server.url("/").toString());
+    }
+
+    @DisplayName("재고 예약 해제를 요청하면 sagaId로 DELETE 요청을 보낸다.")
+    @Test
+    void shouldSendDeleteRequest_whenCancelStockReservation() throws InterruptedException {
+        //given
+        server.enqueue(new MockResponse().setResponseCode(204));
+        UUID sagaId = UUID.randomUUID();
+
+        //when
+        restaurantApi.cancelStockReservation(sagaId);
+
+        //then
+        RecordedRequest recordedRequest = server.takeRequest();
+        assertThat(recordedRequest.getMethod()).isEqualTo("DELETE");
+        assertThat(recordedRequest.getPath()).isEqualTo("/internal/restaurants/reservations/" + sagaId);
+    }
+
+    @DisplayName("레스토랑 응답이 3초를 넘기면 503 예외가 발생한다.")
+    @Test
+    void shouldThrow503_whenRestaurantResponseTimesOut() throws IOException {
+        //given
+        MockWebServer slowServer = new MockWebServer();
+        slowServer.start();
+        slowServer.enqueue(new MockResponse().setResponseCode(204).setHeadersDelay(4, TimeUnit.SECONDS));
+
+        RestaurantApiImpl slowApi = new RestaurantApiImpl(slowServer.url("/").toString());
+        CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
+
+        //when, then
+        try {
+            assertThatThrownBy(() -> slowApi.validateAndReserveStock(request, UUID.randomUUID()))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(ex -> {
+                        ResponseStatusException rse = (ResponseStatusException) ex;
+                        assertThat(rse.getStatusCode().value()).isEqualTo(503);
+                        assertThat(rse.getReason()).isEqualTo("레스토랑 서비스 응답 지연/네트워크 오류");
+                    });
+        } finally {
+            slowServer.shutdown();
+        }
     }
 
     private CreateOrderApplicationRequest getCreateOrderApplicationRequest() {

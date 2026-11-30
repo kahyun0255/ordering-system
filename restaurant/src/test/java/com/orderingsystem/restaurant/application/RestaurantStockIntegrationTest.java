@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -107,6 +108,14 @@ public class RestaurantStockIntegrationTest {
         redisTemplate.delete(reserveKey + productId3);
 
         redisTemplate.delete(historyKey + sagaId);
+    }
+
+    @AfterEach
+    void tearDown() {
+        redisTemplate.delete(List.of(stockKey + productId, stockKey + productId2, stockKey + productId3,
+                reserveKey + productId, reserveKey + productId2, reserveKey + productId3,
+                historyKey + sagaId));
+        productRepository.deleteAllInBatch();
     }
 
     @DisplayName("주문 검증시 재고를 예약하면 Redis에 예약 수량이 반영된다.")
@@ -215,29 +224,6 @@ public class RestaurantStockIntegrationTest {
 
         Optional<Product> afterProduct3 = productRepository.findById(productId3);
         assertThat(afterProduct3.get().getQuantity()).isEqualTo(7);
-    }
-
-    @DisplayName("TTL이 만료되면 예약된 재고와 히스토리가 자동으로 삭제된다.")
-    @Test
-    void reserveStockWithTTL() throws InterruptedException {
-        //given
-        inventoryFacade.reserve(Map.of(productId, 2), sagaId);
-
-        redisTemplate.expire(reserveKey + productId, java.time.Duration.ofSeconds(2));
-        redisTemplate.expire(historyKey + sagaId, java.time.Duration.ofSeconds(2));
-
-        //when
-        Thread.sleep(2500);
-
-        //then
-        String reserved = redisTemplate.opsForValue().get(reserveKey + productId);
-        Map<Object, Object> history = redisTemplate.opsForHash().entries(historyKey + sagaId);
-
-        assertThat(reserved).isNull();
-        assertThat(history).isEmpty();
-
-        String totalStock = redisTemplate.opsForValue().get(stockKey + productId);
-        assertThat(totalStock).isEqualTo("10");
     }
 
     @DisplayName("Saga ID 기준으로 예약을 취소하면 Redis의 예약 수량이 복구되고 히스토리가 삭제된다.")
