@@ -20,9 +20,9 @@ public class RestaurantInternalController {
     private final RestaurantInternalFacade restaurantInternalFacade;
 
     @PostMapping("/{restaurantId}/validate")
-    public ResponseEntity<Void> validateRestaurantAndProducts(@PathVariable UUID restaurantId,
-                                                              @RequestBody RestaurantValidationRequest restaurantValidationRequest) {
-        restaurantInternalFacade.validateRestaurant(restaurantId,
+    public ResponseEntity<Void> validateAndReserveStock(@PathVariable UUID restaurantId,
+                                                        @RequestBody RestaurantValidationRequest restaurantValidationRequest) {
+        restaurantInternalFacade.validateAndReserveStock(restaurantId,
                 restaurantValidationRequest.toRestaurantValidationApplicationRequest());
         return ResponseEntity.noContent().build();
     }

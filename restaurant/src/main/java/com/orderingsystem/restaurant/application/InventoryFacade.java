@@ -17,8 +17,8 @@ public class InventoryFacade {
     private final InventoryService inventoryService;
     private final OrderCancelService orderCancelService;
 
-    public void reserve(UUID productId, int quantity, UUID sagaId) {
-        stockCachePort.reserve(productId, quantity, sagaId);
+    public void reserve(Map<UUID, Integer> quantities, UUID sagaId) {
+        stockCachePort.reserve(quantities, sagaId);
     }
 
     public void confirm(UUID sagaId, UUID orderId) {

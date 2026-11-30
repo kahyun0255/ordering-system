@@ -5,7 +5,7 @@ import java.util.UUID;
 
 public interface StockCachePort {
 
-    void reserve(UUID productId, int quantity, UUID sagaId);
+    void reserve(Map<UUID, Integer> quantities, UUID sagaId);
 
     Map<Object, Object> getHistory(UUID sagaId);
 

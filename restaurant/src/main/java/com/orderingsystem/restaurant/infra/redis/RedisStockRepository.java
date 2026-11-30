@@ -4,6 +4,7 @@ import com.orderingsystem.restaurant.application.StockCachePort;
 import jakarta.annotation.PostConstruct;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,12 @@ public class RedisStockRepository implements StockCachePort {
     @Value("${key.history}")
     private String historyKey;
 
+    @Value("${stock.reserve.history-ttl-second}")
+    private long historyTtl;
+
+    @Value("${key.reservation-expiry}")
+    private String reservationExpiryKey;
+
     private String reserveLua;
     private String confirmLua;
     private String cancelReservationLua;
@@ -71,22 +78,32 @@ public class RedisStockRepository implements StockCachePort {
     }
 
     @Override
-    public void reserve(UUID productId, int quantity, UUID sagaId) {
+    public void reserve(Map<UUID, Integer> quantities, UUID sagaId) {
+        if (quantities == null || quantities.isEmpty()) {
+            throw new IllegalArgumentException("예약할 상품이 없습니다.");
+        }
+
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
         script.setScriptText(reserveLua);
         script.setResultType(Long.class);
 
-        String stock = stockKey(productId);
-        String reserved = reserveKey(productId);
-        String history = historyKey(sagaId);
+        List<String> keys = new ArrayList<>();
+        List<String> args = new ArrayList<>();
 
-        Long result = redisTemplate.execute(
-                script,
-                List.of(stock, reserved, history),
-                String.valueOf(quantity),
-                productId.toString(),
-                String.valueOf(reserveTtl)
-        );
+        keys.add(historyKey(sagaId));
+        keys.add(reservationExpiryKey);
+        args.add(sagaId.toString());
+        args.add(String.valueOf(Instant.now().getEpochSecond() + reserveTtl));
+        args.add(String.valueOf(historyTtl));
+
+        quantities.forEach((productId, quantity) -> {
+            keys.add(stockKey(productId));
+            keys.add(reserveKey(productId));
+            args.add(productId.toString());
+            args.add(String.valueOf(quantity));
+        });
+
+        Long result = redisTemplate.execute(script, keys, args.toArray());
 
         if (result == null || result == -1) {
             throw new IllegalStateException("재고 키가 존재하지 않습니다.");
@@ -94,8 +111,12 @@ public class RedisStockRepository implements StockCachePort {
         if (result == 0) {
             throw new IllegalStateException("재고 부족");
         }
+        if (result == 2) {
+            log.info("이미 예약된 Saga 입니다. 재고를 다시 예약하지 않습니다. SagaId : [{}]", sagaId);
+            return;
+        }
 
-        log.info("[{}] 상품 {} 예약 완료.", productId, quantity);
+        log.info("재고 예약 완료. Saga Id : [{}], 상품 : [{}]", sagaId, quantities);
     }
 
     @Override

@@ -3,10 +3,14 @@ package com.orderingsystem.restaurant.application;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.orderingsystem.restaurant.infra.redis.RedisStockRepository;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +44,11 @@ public class RestaurantStockConcurrencyTest {
     private final UUID productId = UUID.randomUUID();
     private final UUID orderId = UUID.randomUUID();
 
+    @BeforeEach
+    void setUp() {
+        redisTemplate.delete(reserveKey + productId);
+    }
+
     @DisplayName("여러 스레드가 동시에 같은 상품 재고를 예약해도 일관성 있게 처리된다.")
     @Test
     void concurrentReserveTest() throws InterruptedException {
@@ -54,7 +63,7 @@ public class RestaurantStockConcurrencyTest {
         for (int i = 0; i < treadCount; i++) {
             executor.submit(() -> {
                 try {
-                    inventoryFacade.reserve(productId, 3, UUID.randomUUID());
+                    inventoryFacade.reserve(Map.of(productId, 3), UUID.randomUUID());
                 } catch (Exception e) {
 
                 } finally {
@@ -89,7 +98,7 @@ public class RestaurantStockConcurrencyTest {
             executor.submit(() -> {
                 UUID sagaId = UUID.randomUUID();
                 try {
-                    inventoryFacade.reserve(productId, 3, sagaId);
+                    inventoryFacade.reserve(Map.of(productId, 3), sagaId);
                     inventoryFacade.confirm(sagaId, orderId);
                 } catch (Exception e) {
 
@@ -108,6 +117,45 @@ public class RestaurantStockConcurrencyTest {
 
         assertThat(totalStock).isEqualTo("70");
         assertThat(reserved).isEqualTo("0");
+    }
+
+    @DisplayName("여러 saga가 동시에 여러 상품을 예약해도 한 상품이 부족하면 다른 상품 예약도 남지 않는다.")
+    @Test
+    void shouldReserveOnlyAsScarceProductAllows_whenSagasReserveMultipleProductConcurrently()
+            throws InterruptedException {
+        //given
+        UUID scarceProductId = UUID.randomUUID();
+        int threadCount = 10;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch latch = new CountDownLatch(threadCount);
+        AtomicInteger successCount = new AtomicInteger();
+
+        redisTemplate.opsForValue().set(stockKey + productId, "100");
+        redisTemplate.opsForValue().set(stockKey + scarceProductId, "5");
+
+        //when
+        for (int i = 0; i < threadCount; i++) {
+            executor.submit(() -> {
+                try {
+                    inventoryFacade.reserve(Map.of(productId, 3, scarceProductId, 1), UUID.randomUUID());
+                    successCount.incrementAndGet();
+                } catch (Exception e) {
+
+                } finally {
+                    latch.countDown();
+                }
+            });
+        }
+
+        latch.await();
+        executor.shutdown();
+
+        //then
+        assertThat(successCount.get()).isEqualTo(5);
+        assertThat(redisTemplate.opsForValue().get(reserveKey + scarceProductId)).isEqualTo("5");
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("15");
+
+        redisTemplate.delete(List.of(stockKey + scarceProductId, reserveKey + scarceProductId));
     }
 
 }

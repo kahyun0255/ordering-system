@@ -1,8 +1,8 @@
 package com.orderingsystem.restaurant.application;
 
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
+import static org.mockito.BDDMockito.then;
 
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,23 +17,28 @@ class InventoryFacadeTest {
     @Mock
     private StockCachePort stockCachePort;
 
+    @Mock
+    private InventoryService inventoryService;
+
+    @Mock
+    private OrderCancelService orderCancelService;
+
     @InjectMocks
     private InventoryFacade inventoryFacade;
 
     @DisplayName("상품 재고 예약이 정상적으로 위임된다.")
     @Test
-    void testReserveDelegation() {
+    void shouldDelegateReserve_whenReserveIsCalled() {
         //given
         UUID productId = UUID.randomUUID();
         UUID sagaId = UUID.randomUUID();
-        int quantity = 3;
+        Map<UUID, Integer> quantities = Map.of(productId, 3);
 
         //when
-        inventoryFacade.reserve(productId, quantity, sagaId);
+        inventoryFacade.reserve(quantities, sagaId);
 
         //then
-        verify(stockCachePort, times(1))
-                .reserve(productId, quantity, sagaId);
+        then(stockCachePort).should().reserve(quantities, sagaId);
     }
 
 }

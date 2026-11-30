@@ -48,7 +48,7 @@ class RestaurantInternalControllerTest extends ControllerTestSupport {
                 .totalPrice(new BigDecimal("10.00"))
                 .build();
 
-        doNothing().when(restaurantInternalFacade).validateRestaurant(eq(restaurantId), any());
+        doNothing().when(restaurantInternalFacade).validateAndReserveStock(eq(restaurantId), any());
 
         //when, then
         mockMvc.perform(post("/api/internal/restaurants/{restaurantId}/validate", restaurantId)
@@ -57,7 +57,7 @@ class RestaurantInternalControllerTest extends ControllerTestSupport {
                 .andExpect(status().isNoContent());
 
         verify(restaurantInternalFacade, times(1))
-                .validateRestaurant(eq(restaurantId), any());
+                .validateAndReserveStock(eq(restaurantId), any());
     }
 
     @DisplayName("도메인 검증 실패시 400을 반환한다.")
@@ -74,7 +74,7 @@ class RestaurantInternalControllerTest extends ControllerTestSupport {
 
         doThrow(new IllegalArgumentException("주문 상품이 비어있습니다."))
                 .when(restaurantInternalFacade)
-                .validateRestaurant(eq(restaurantId), any());
+                .validateAndReserveStock(eq(restaurantId), any());
 
         //when, then
         mockMvc.perform(post("/api/internal/restaurants/{id}/validate", restaurantId)
@@ -98,7 +98,7 @@ class RestaurantInternalControllerTest extends ControllerTestSupport {
 
         doThrow(new RestaurantNotFoundException("레스토랑 정보를 찾을 수 없습니다."))
                 .when(restaurantInternalFacade)
-                .validateRestaurant(eq(restaurantId), any());
+                .validateAndReserveStock(eq(restaurantId), any());
 
         //when, then
         mockMvc.perform(post("/api/internal/restaurants/{id}/validate", restaurantId)

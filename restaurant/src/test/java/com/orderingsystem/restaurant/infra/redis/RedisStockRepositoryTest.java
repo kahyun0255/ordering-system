@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orderingsystem.common.util.RedisTransaction;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,6 +62,9 @@ class RedisStockRepositoryTest {
     @Value("${key.confirmed}")
     private String confirmedKey;
 
+    @Value("${key.reservation-expiry}")
+    private String reservationExpiryKey;
+
     private UUID productId;
     private UUID productId2;
     private UUID sagaId;
@@ -85,7 +89,7 @@ class RedisStockRepositoryTest {
     @Test
     void testReserveSuccess() {
         //when
-        redisStockRepository.reserve(productId, 3, sagaId);
+        redisStockRepository.reserve(Map.of(productId, 3), sagaId);
 
         //then
         String reserved = redisTemplate.opsForValue().get(reserveKey + productId);
@@ -102,7 +106,7 @@ class RedisStockRepositoryTest {
         redisTemplate.opsForValue().set(stockKey + productId, "2");
 
         //when, then
-        assertThatThrownBy(() -> redisStockRepository.reserve(productId, 5, sagaId))
+        assertThatThrownBy(() -> redisStockRepository.reserve(Map.of(productId, 5), sagaId))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("재고 부족");
     }
@@ -115,7 +119,7 @@ class RedisStockRepositoryTest {
         redisTemplate.opsForValue().set(reserveKey + productId, "0");
 
         //when
-        redisStockRepository.reserve(productId, 1, sagaId);
+        redisStockRepository.reserve(Map.of(productId, 1), sagaId);
 
         //then
         String reserved = redisTemplate.opsForValue().get(reserveKey + productId);
@@ -307,6 +311,87 @@ class RedisStockRepositoryTest {
 
         assertThat(stockExists).isFalse();
         assertThat(reserveExists).isFalse();
+    }
+
+    @DisplayName("예약할 상품이 비어있으면 예외가 발생한다.")
+    @Test
+    void shouldThrowException_whenQuantitiesIsEmpty() {
+        //when, then
+        assertThatThrownBy(() -> redisStockRepository.reserve(Map.of(), sagaId))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("예약할 상품이 없습니다.");
+    }
+
+    @DisplayName("두 번째 상품의 재고 키가 없으면 첫 번째 상품도 예약되지 않는다.")
+    @Test
+    void shouldNotReserveAnyProduct_whenSecondProductStockKeyIsMissing() {
+        //given
+        UUID missingProductId = UUID.randomUUID();
+        Map<UUID, Integer> quantities = new LinkedHashMap<>();
+        quantities.put(productId, 2);
+        quantities.put(missingProductId, 1);
+
+        //when, then
+        assertThatThrownBy(() -> redisStockRepository.reserve(quantities, sagaId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("재고 키가 존재하지 않습니다.");
+
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isNull();
+        assertThat(redisTemplate.hasKey(historyKey + sagaId)).isFalse();
+        assertThat(redisTemplate.opsForZSet().score(reservationExpiryKey, sagaId.toString())).isNull();
+    }
+
+    @DisplayName("같은 sagaId로 다른 수량이 다시 들어와도 첫 예약을 유지한다.")
+    @Test
+    void shouldKeepFirstReservation_whenSameSagaIdIsRetriedWithDifferentQuantity() {
+        //given
+        redisStockRepository.reserve(Map.of(productId, 3), sagaId);
+
+        //when
+        redisStockRepository.reserve(Map.of(productId, 5), sagaId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("3");
+        assertThat(redisTemplate.opsForHash().get(historyKey + sagaId, productId.toString())).isEqualTo("3");
+    }
+
+    @DisplayName("다른 saga의 예약 때문에 한 상품이라도 가용 재고가 부족하면 어떤 상품도 예약하지 않는다.")
+    @Test
+    void shouldNotReserveAnyProduct_whenOtherSagaReservationLeavesNotEnoughStock() {
+        //given
+        UUID otherSagaId = UUID.randomUUID();
+        redisStockRepository.reserve(Map.of(productId, 8), otherSagaId);
+
+        Map<UUID, Integer> quantities = new LinkedHashMap<>();
+        quantities.put(productId2, 1);
+        quantities.put(productId, 3);
+
+        //when, then
+        assertThatThrownBy(() -> redisStockRepository.reserve(quantities, sagaId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("재고 부족");
+
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("8");
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId2)).isNull();
+        assertThat(redisTemplate.hasKey(historyKey + sagaId)).isFalse();
+    }
+
+    @DisplayName("재고 부족으로 실패한 뒤 재고가 채워지면 같은 sagaId로 다시 예약할 수 있다.")
+    @Test
+    void shouldReserve_whenRetriedWithSameSagaIdAfterFailedReservation() {
+        //given
+        redisTemplate.opsForValue().set(stockKey + productId, "2");
+        assertThatThrownBy(() -> redisStockRepository.reserve(Map.of(productId, 3), sagaId))
+                .isInstanceOf(IllegalStateException.class);
+
+        redisTemplate.opsForValue().set(stockKey + productId, "10");
+
+        //when
+        redisStockRepository.reserve(Map.of(productId, 3), sagaId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("3");
+        assertThat(redisTemplate.opsForHash().get(historyKey + sagaId, productId.toString())).isEqualTo("3");
     }
 
 }

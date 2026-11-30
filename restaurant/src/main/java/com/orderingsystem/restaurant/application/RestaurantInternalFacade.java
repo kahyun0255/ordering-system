@@ -15,14 +15,13 @@ public class RestaurantInternalFacade {
     private final RestaurantAccessValidatorService restaurantAccessValidatorService;
     private final InventoryFacade inventoryFacade;
 
-    public void validateRestaurant(UUID restaurantId,
-                                   RestaurantValidationApplicationRequest restaurantValidationRequest) {
+    public void validateAndReserveStock(UUID restaurantId,
+                                        RestaurantValidationApplicationRequest restaurantValidationRequest) {
         Restaurant restaurant = restaurantAccessValidatorService.findRestaurant(restaurantId);
         restaurantValidationService.validate(restaurant, restaurantValidationRequest);
 
-        for (Item item : restaurantValidationRequest.getItems()) {
-            inventoryFacade.reserve(item.getProductId(), item.getQuantity(), restaurantValidationRequest.getSagaId());
-        }
+        inventoryFacade.reserve(restaurantValidationRequest.toReservationQuantities(),
+                restaurantValidationRequest.getSagaId());
     }
 
     public void cancelStockReservation(UUID sagaId) {
