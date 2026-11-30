@@ -46,7 +46,7 @@ public class RestaurantValidationService {
         validateProductsExist(restaurantValidationRequest.getSagaId(), products, productIds);
         validateRestaurantSellsProducts(restaurant, restaurantValidationRequest, productIds);
         validateProductAvailabilityAndPrice(restaurantValidationRequest, products, itemMap);
-        validateStockAvailability(products, restaurantValidationRequest);
+        validateStockAvailability(products, itemMap);
     }
 
     private Map<UUID, Item> mergeDuplicateItems(List<Item> items) {
@@ -151,11 +151,11 @@ public class RestaurantValidationService {
         }
     }
 
-    private void validateStockAvailability(List<Product> products, RestaurantValidationApplicationRequest request) {
+    private void validateStockAvailability(List<Product> products, Map<UUID, Item> itemMap) {
         Map<UUID, Product> productMap = products.stream()
                 .collect(Collectors.toMap(Product::getProductId, p -> p));
 
-        request.getItems().forEach(item -> {
+        itemMap.values().forEach(item -> {
             Product product = productMap.get(item.getProductId());
             if (product.getQuantity() < item.getQuantity()) {
                 log.info("상품 재고가 부족합니다. Product Id : {}, 요청 수량 : {}, 현재 재고 : {}",
