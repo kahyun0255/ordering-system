@@ -5,6 +5,7 @@ import com.orderingsystem.restaurant.presentation.request.RestaurantValidationRe
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -19,10 +20,16 @@ public class RestaurantInternalController {
     private final RestaurantInternalFacade restaurantInternalFacade;
 
     @PostMapping("/{restaurantId}/validate")
-    public ResponseEntity<Void> validateRestaurantAndProducts(@PathVariable UUID restaurantId,
+    public ResponseEntity<Void> validateAndReserveStock(@PathVariable UUID restaurantId,
                                                         @RequestBody RestaurantValidationRequest restaurantValidationRequest) {
-        restaurantInternalFacade.validateRestaurant(restaurantId,
+        restaurantInternalFacade.validateAndReserveStock(restaurantId,
                 restaurantValidationRequest.toRestaurantValidationApplicationRequest());
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/reservations/{sagaId}")
+    public ResponseEntity<Void> cancelStockReservation(@PathVariable UUID sagaId) {
+        restaurantInternalFacade.cancelStockReservation(sagaId);
         return ResponseEntity.noContent().build();
     }
 

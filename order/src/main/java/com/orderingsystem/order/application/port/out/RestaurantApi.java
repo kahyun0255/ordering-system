@@ -5,6 +5,8 @@ import java.util.UUID;
 
 public interface RestaurantApi {
 
-    void validRestaurantAndProducts(CreateOrderApplicationRequest createOrderRequest, UUID sagaId);
+    void validateAndReserveStock(CreateOrderApplicationRequest createOrderRequest, UUID sagaId);
+
+    void cancelStockReservation(UUID sagaId);
 
 }

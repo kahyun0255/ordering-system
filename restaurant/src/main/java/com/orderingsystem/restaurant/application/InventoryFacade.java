@@ -2,6 +2,7 @@ package com.orderingsystem.restaurant.application;
 
 import com.orderingsystem.restaurant.application.dto.request.ProductRequest;
 import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -17,8 +18,8 @@ public class InventoryFacade {
     private final InventoryService inventoryService;
     private final OrderCancelService orderCancelService;
 
-    public void reserve(UUID productId, int quantity, UUID sagaId) {
-        stockCachePort.reserve(productId, quantity, sagaId);
+    public void reserve(Map<UUID, Integer> quantities, UUID sagaId) {
+        stockCachePort.reserve(quantities, sagaId);
     }
 
     public void confirm(UUID sagaId, UUID orderId) {
@@ -28,7 +29,10 @@ public class InventoryFacade {
             return;
         }
 
-        stockCachePort.confirm(history, sagaId, orderId);
+        if (!stockCachePort.confirm(history, sagaId, orderId)) {
+            return;
+        }
+
         inventoryService.confirm(history);
     }
 
@@ -45,12 +49,14 @@ public class InventoryFacade {
         if (confirmed != null && !confirmed.isEmpty()) {
             inventoryService.cancel(confirmed, orderId, sagaId);
             stockCachePort.restoreConfirmed(confirmed, orderId);
+            return;
         }
 
         Map<Object, Object> history = stockCachePort.getHistory(sagaId);
-        if (history!=null &&!history.isEmpty()){
+        if (history != null && !history.isEmpty()) {
             stockCachePort.cancelReservation(history, sagaId);
             inventoryService.cancelReservation(orderId);
+            return;
         }
 
         log.warn("취소할 Redis 상태가 없습니다. orderId={}, sagaId={}", orderId, sagaId);
@@ -58,10 +64,6 @@ public class InventoryFacade {
 
     public void cancelReservation(UUID sagaId) {
         Map<Object, Object> history = stockCachePort.getHistory(sagaId);
-        if (history == null) {
-            return;
-        }
-
         stockCachePort.cancelReservation(history, sagaId);
     }
 
@@ -75,4 +77,20 @@ public class InventoryFacade {
         inventoryService.restore(confirmed);
         stockCachePort.restoreConfirmed(confirmed, orderId);
     }
+
+    public int releaseExpiredReservations(long nowEpochSecond, int limit) {
+        List<UUID> expiredSagaIds = stockCachePort.findExpiredReservations(nowEpochSecond, limit);
+
+        for (UUID sagaId : expiredSagaIds) {
+            try {
+                log.info("재고 예약 유효시간이 지나 예약을 해제합니다. SagaId : [{}]", sagaId);
+                cancelReservation(sagaId);
+            } catch (Exception e) {
+                log.error("만료된 재고 예약 해제에 실패했습니다. SagaId : [{}]", sagaId, e);
+            }
+        }
+
+        return expiredSagaIds.size();
+    }
+
 }

@@ -12,6 +12,7 @@ import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
 import com.orderingsystem.restaurant.domain.repository.ProductRepository;
 import java.math.BigDecimal;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -116,7 +117,7 @@ class InventoryFacadeCancelTest {
 
         redisTemplate.opsForValue().set(stockKey + productId, "100");
 
-        inventoryFacade.reserve(productId, 10, sagaId);
+        inventoryFacade.reserve(Map.of(productId, 10), sagaId);
         inventoryFacade.confirm(sagaId, orderId);
 
         String beforeStock = redisTemplate.opsForValue().get(stockKey + productId);
@@ -160,7 +161,7 @@ class InventoryFacadeCancelTest {
 
         redisTemplate.opsForValue().set(stockKey + productId, "100");
 
-        inventoryFacade.reserve(productId, 10, sagaId);
+        inventoryFacade.reserve(Map.of(productId, 10), sagaId);
 
         String beforeStock = redisTemplate.opsForValue().get(stockKey + productId);
         assertThat(beforeStock).isEqualTo("100");
@@ -233,7 +234,7 @@ class InventoryFacadeCancelTest {
 
         redisTemplate.opsForValue().set(stockKey + productId, "100");
 
-        inventoryFacade.reserve(productId, 10, sagaId);
+        inventoryFacade.reserve(Map.of(productId, 10), sagaId);
         inventoryFacade.confirm(sagaId, orderId);
 
         String beforeStock = redisTemplate.opsForValue().get(stockKey + productId);

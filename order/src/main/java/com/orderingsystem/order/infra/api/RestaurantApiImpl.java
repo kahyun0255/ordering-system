@@ -31,7 +31,7 @@ public class RestaurantApiImpl implements RestaurantApi {
     }
 
     @Override
-    public void validRestaurantAndProducts(CreateOrderApplicationRequest createOrderRequest, UUID sagaId) {
+    public void validateAndReserveStock(CreateOrderApplicationRequest createOrderRequest, UUID sagaId) {
         try {
             webClient.post()
                     .uri("/internal/restaurants/{restaurantId}/validate", createOrderRequest.getRestaurantId())
@@ -52,7 +52,19 @@ public class RestaurantApiImpl implements RestaurantApi {
         } catch (ReadTimeoutException | WebClientRequestException e) {
             log.error("레스토랑 서비스 응답 지연/네트워크 오류, Saga Id : {}, error : {} ", sagaId, e.toString());
             throw new ResponseStatusException(SERVICE_UNAVAILABLE, "레스토랑 서비스 응답 지연/네트워크 오류");
+        } catch (IllegalStateException e) {
+            log.error("레스토랑 서비스 응답 시간 초과. SagaId : [{}], error : {}", sagaId, e.toString());
+            throw new ResponseStatusException(SERVICE_UNAVAILABLE, "레스토랑 서비스 응답 지연/네트워크 오류");
         }
+    }
+
+    @Override
+    public void cancelStockReservation(UUID sagaId) {
+        webClient.delete()
+                .uri("/internal/restaurants/reservations/{sagaId}", sagaId)
+                .retrieve()
+                .toBodilessEntity()
+                .block(Duration.ofSeconds(3));
     }
 
     private RestaurantValidationRequest toValidationCommand(CreateOrderApplicationRequest createOrderRequest,

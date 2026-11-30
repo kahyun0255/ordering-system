@@ -404,7 +404,7 @@ class RestaurantValidationServiceTest extends ApplicationTestSupport {
 
     @DisplayName("상품의 재고가 부족하면 예외가 발생한다.")
     @Test
-    void test() {
+    void shouldThrowException_whenStockIsNotEnough() {
         //given
         RestaurantValidationApplicationRequest request = RestaurantValidationApplicationRequest.builder()
                 .sagaId(sagaId)
@@ -428,6 +428,58 @@ class RestaurantValidationServiceTest extends ApplicationTestSupport {
         assertThatThrownBy(() -> restaurantValidationService.validate(restaurant, request))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("상품 재고가 부족합니다.");
+    }
+
+    @DisplayName("같은 상품이 여러 번 들어와 합친 수량이 재고보다 많으면 예외가 발생한다.")
+    @Test
+    void shouldThrowException_whenMergedQuantityOfDuplicateProductExceedsStock() {
+        //given
+        RestaurantValidationApplicationRequest request = RestaurantValidationApplicationRequest.builder()
+                .sagaId(sagaId)
+                .items(List.of(Item.builder()
+                                .productId(productId1)
+                                .price(product1Price)
+                                .quantity(6)
+                                .build(),
+                        Item.builder()
+                                .productId(productId1)
+                                .price(product1Price)
+                                .quantity(6)
+                                .build()))
+                .totalPrice(product1Price.multiply(BigDecimal.valueOf(12)))
+                .build();
+
+        Restaurant restaurant = restaurantRepository.findById(restaurantId).get();
+
+        //when, then
+        assertThatThrownBy(() -> restaurantValidationService.validate(restaurant, request))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("상품 재고가 부족합니다.");
+    }
+
+    @DisplayName("같은 상품이 여러 번 들어와도 합친 수량이 재고 이하이면 검증에 성공한다.")
+    @Test
+    void shouldPassValidation_whenMergedQuantityOfDuplicateProductIsWithinStock() {
+        //given
+        RestaurantValidationApplicationRequest request = RestaurantValidationApplicationRequest.builder()
+                .sagaId(sagaId)
+                .items(List.of(Item.builder()
+                                .productId(productId1)
+                                .price(product1Price)
+                                .quantity(4)
+                                .build(),
+                        Item.builder()
+                                .productId(productId1)
+                                .price(product1Price)
+                                .quantity(6)
+                                .build()))
+                .totalPrice(product1Price.multiply(BigDecimal.valueOf(10)))
+                .build();
+
+        Restaurant restaurant = restaurantRepository.findById(restaurantId).get();
+
+        //when, then
+        assertDoesNotThrow(() -> restaurantValidationService.validate(restaurant, request));
     }
 
 }

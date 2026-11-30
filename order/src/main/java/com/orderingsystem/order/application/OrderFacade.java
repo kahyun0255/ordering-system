@@ -13,6 +13,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
@@ -31,7 +32,7 @@ public class OrderFacade {
 
         UUID sagaId = UUID.randomUUID();
 
-        restaurantApi.validRestaurantAndProducts(createOrderRequest, sagaId);
+        orderService.checkCustomer(createOrderRequest.getCustomerId());
 
         CouponValidationResponse couponValidationResponse = null;
         if (createOrderRequest.getCouponId() != null && !createOrderRequest.getCouponId().isEmpty()) {
@@ -41,10 +42,27 @@ public class OrderFacade {
             checkCouponValidity(couponValidationResponse, failureMessages, createOrderRequest.getCustomerId(), sagaId);
         }
 
-        orderService.checkCustomer(createOrderRequest.getCustomerId());
+        boolean isStockReserved = false;
+        if (failureMessages.isEmpty()) {
+            validateAndReserveStock(createOrderRequest, sagaId);
+            isStockReserved = true;
+        }
 
-        OrderCreateEvent orderCreateEvent = orderCreateService.createOrder(createOrderRequest, failureMessages, sagaId,
-                createOrderRequest.getCouponId(), couponValidationResponse);
+        OrderCreateEvent orderCreateEvent;
+
+        try {
+            orderCreateEvent = orderCreateService.createOrder(createOrderRequest, failureMessages, sagaId,
+                    createOrderRequest.getCouponId(), couponValidationResponse);
+        } catch (RuntimeException e) {
+            if (isStockReserved) {
+                cancelStockReservation(sagaId);
+            }
+            throw e;
+        }
+
+        if (isStockReserved && !failureMessages.isEmpty()) {
+            cancelStockReservation(sagaId);
+        }
 
         log.info("주문이 생성되었습니다. Order Id : {}", orderCreateEvent.getOrder().getId());
 
@@ -61,6 +79,33 @@ public class OrderFacade {
         if (!couponValidationResponse.isValid()) {
             log.info("[{}] 유저의 주문 쿠폰 검증 실패 : {}, SagaId : [{}]", userId, couponValidationResponse.getMessage(), sagaId);
             failureMessages.add(couponValidationResponse.getMessage());
+        }
+    }
+
+    private void validateAndReserveStock(CreateOrderApplicationRequest request, UUID sagaId) {
+        try {
+            restaurantApi.validateAndReserveStock(request, sagaId);
+        } catch (RuntimeException e) {
+            // 4xx는 레스토랑이 검증/재고 단계에서 거절한 것이라 예약이 없다.
+            // 5xx, 시간 초과, 네트워크 오류는 레스토랑에서 예약이 끝났을 수 있으므로 해제를 요청한다.
+            if (!isClientError(e)) {
+                cancelStockReservation(sagaId);
+            }
+            throw e;
+        }
+    }
+
+    private boolean isClientError(RuntimeException e) {
+        return e instanceof ResponseStatusException responseStatusException &&
+                responseStatusException.getStatusCode().is4xxClientError();
+    }
+
+    private void cancelStockReservation(UUID sagaId) {
+        try {
+            restaurantApi.cancelStockReservation(sagaId);
+            log.info("주문 생성 실패로 재고 예약 해제를 요청. SagaId : [{}]", sagaId);
+        } catch (Exception e) {
+            log.error("재고 예약 해제 요청 실패. SagaId : [{}], error : [{}]", sagaId, e.toString());
         }
     }
 
