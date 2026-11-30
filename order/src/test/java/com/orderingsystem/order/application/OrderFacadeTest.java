@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -20,6 +23,7 @@ import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.port.out.CouponApi;
 import com.orderingsystem.order.application.port.out.RestaurantApi;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
+import com.orderingsystem.order.domain.exception.RestaurantServiceException;
 import com.orderingsystem.order.domain.model.Customer;
 import com.orderingsystem.order.domain.repository.CustomerRepository;
 import com.orderingsystem.order.domain.repository.outbox.CouponOutboxRepository;
@@ -31,12 +35,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -213,6 +220,166 @@ class OrderFacadeTest {
 
         verify(orderDataMapper, times(1)).orderCreatedToOrderPaymentEventPayload(any(), any(),
                 eq(BigDecimal.valueOf(12)));
+    }
+
+    @DisplayName("주문자가 없으면 쿠폰 검증과 재고 예약을 호출하지 않고 실패한다.")
+    @Test
+    void shouldNotCallCouponAndRestaurant_whenCustomerNotFound() {
+        //given
+        CreateOrderApplicationRequest request = CreateOrderApplicationRequest.builder()
+                .customerId(UUID.randomUUID())
+                .restaurantId(restaurantId)
+                .address(OrderAddressApplicationRequest.builder()
+                        .street("street1")
+                        .postalCode("123-78")
+                        .city("city1")
+                        .build())
+                .price(product1Price.getAmount())
+                .items(List.of(OrderItemApplicationRequest.builder()
+                        .productId(productId1)
+                        .quantity(1)
+                        .price(product1Price.getAmount())
+                        .subTotal(product1Price.getAmount())
+                        .build()))
+                .couponId(List.of(1L))
+                .build();
+
+        //when, then
+        assertThatThrownBy(() -> orderFacade.createOrder(request))
+                .isInstanceOf(OrderNotFoundException.class);
+
+        then(couponApi).shouldHaveNoInteractions();
+        then(restaurantApi).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("쿠폰이 무효이면 재고를 예약하지 않고 주문을 취소 상태로 저장한다.")
+    @Test
+    void shouldNotReserveStock_whenCouponIsInvalid() {
+        //given
+        CreateOrderApplicationRequest request = getOneProductCreateOrderApplicationRequest();
+
+        CouponValidationResponse couponValidationResponse = mock(CouponValidationResponse.class);
+        given(couponApi.validateCoupons(any(), any())).willReturn(couponValidationResponse);
+        given(couponValidationResponse.isValid()).willReturn(false);
+
+        //when
+        CreateOrderResponse response = orderFacade.createOrder(request);
+
+        //then
+        assertThat(response.getOrderStatus()).isEqualTo(OrderStatus.CANCELLED);
+        then(restaurantApi).shouldHaveNoInteractions();
+    }
+
+    @DisplayName("주문이 도메인 검증에 실패해 취소 상태로 저장되면 같은 sagaId로 재고 예약 해제를 요청한다.")
+    @Test
+    void shouldCancelStockReservation_whenOrderIsSavedAsCancelled() {
+        //given
+        CreateOrderApplicationRequest request = noCouponCreateOrderApplicationRequestOf(BigDecimal.ZERO);
+        ArgumentCaptor<UUID> reservedSagaId = ArgumentCaptor.forClass(UUID.class);
+
+        //when
+        CreateOrderResponse response = orderFacade.createOrder(request);
+
+        //then
+        assertThat(response.getOrderStatus()).isEqualTo(OrderStatus.CANCELLED);
+        then(restaurantApi).should().validateAndReserveStock(any(), reservedSagaId.capture());
+        then(restaurantApi).should().cancelStockReservation(reservedSagaId.getValue());
+    }
+
+    @DisplayName("주문 저장 중 예외가 나면 재고 예약 해제를 요청하고 원래 예외를 던진다.")
+    @Test
+    void shouldCancelStockReservation_whenOrderCreationThrowsException() {
+        //given
+        CreateOrderApplicationRequest request = noCouponCreateOrderApplicationRequestOf(product1Price.getAmount());
+        willThrow(new IllegalStateException("주문 주소 변환 실패"))
+                .given(orderDataMapper).orderAddressToStreetAddress(any());
+
+        //when, then
+        assertThatThrownBy(() -> orderFacade.createOrder(request))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("주문 주소 변환 실패");
+
+        then(restaurantApi).should().cancelStockReservation(any(UUID.class));
+    }
+
+    @DisplayName("레스토랑이 5xx로 실패하면 예약이 끝났을 수 있으므로 재고 예약 해제를 요청한다.")
+    @Test
+    void shouldCancelStockReservation_whenRestaurantFailsWith5xx() {
+        //given
+        CreateOrderApplicationRequest request = noCouponCreateOrderApplicationRequestOf(product1Price.getAmount());
+        willThrow(new RestaurantServiceException("레스토랑 서비스 오류"))
+                .given(restaurantApi).validateAndReserveStock(any(), any());
+
+        //when, then
+        assertThatThrownBy(() -> orderFacade.createOrder(request))
+                .isInstanceOf(RestaurantServiceException.class);
+
+        then(restaurantApi).should().cancelStockReservation(any(UUID.class));
+        assertThat(paymentOutboxRepository.count()).isEqualTo(0L);
+    }
+
+    @DisplayName("레스토랑이 4xx로 거절하면 예약이 없으므로 재고 예약 해제를 요청하지 않는다.")
+    @Test
+    void shouldNotCancelStockReservation_whenRestaurantRejectsWith4xx() {
+        //given
+        CreateOrderApplicationRequest request = noCouponCreateOrderApplicationRequestOf(product1Price.getAmount());
+        willThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "재고 부족"))
+                .given(restaurantApi).validateAndReserveStock(any(), any());
+
+        //when, then
+        assertThatThrownBy(() -> orderFacade.createOrder(request))
+                .isInstanceOf(ResponseStatusException.class);
+
+        then(restaurantApi).should(never()).cancelStockReservation(any());
+    }
+
+    @DisplayName("재고 예약 해제 요청이 실패해도 원래 예외를 그대로 던진다.")
+    @Test
+    void shouldThrowOriginalException_whenCancelStockReservationFails() {
+        //given
+        CreateOrderApplicationRequest request = noCouponCreateOrderApplicationRequestOf(product1Price.getAmount());
+        willThrow(new RestaurantServiceException("레스토랑 서비스 오류"))
+                .given(restaurantApi).validateAndReserveStock(any(), any());
+        willThrow(new IllegalStateException("해제 요청 실패"))
+                .given(restaurantApi).cancelStockReservation(any());
+
+        //when, then
+        assertThatThrownBy(() -> orderFacade.createOrder(request))
+                .isInstanceOf(RestaurantServiceException.class)
+                .hasMessage("레스토랑 서비스 오류");
+    }
+
+    @DisplayName("주문 생성에 성공하면 재고 예약 해제를 요청하지 않는다.")
+    @Test
+    void shouldNotCancelStockReservation_whenOrderIsCreated() {
+        //given
+        CreateOrderApplicationRequest request = noCouponCreateOrderApplicationRequestOf(product1Price.getAmount());
+
+        //when
+        CreateOrderResponse response = orderFacade.createOrder(request);
+
+        //then
+        assertThat(response.getOrderStatus()).isEqualTo(OrderStatus.PENDING);
+        then(restaurantApi).should(never()).cancelStockReservation(any());
+    }
+
+    private CreateOrderApplicationRequest noCouponCreateOrderApplicationRequestOf(BigDecimal price) {
+        return CreateOrderApplicationRequest.builder()
+                .customerId(customerId)
+                .restaurantId(restaurantId)
+                .address(OrderAddressApplicationRequest.builder()
+                        .street("street1")
+                        .postalCode("123-78")
+                        .city("city1")
+                        .build())
+                .price(price)
+                .items(List.of(OrderItemApplicationRequest.builder()
+                        .productId(productId1)
+                        .quantity(1)
+                        .price(product1Price.getAmount())
+                        .subTotal(product1Price.getAmount())
+                        .build()))
+                .build();
     }
 
     private CreateOrderApplicationRequest getOneProductCreateOrderApplicationRequest() {

@@ -59,14 +59,15 @@ class RestaurantApiImplTest {
         CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
 
         //when, then
-        assertThatCode(()->restaurantApi.validRestaurantAndProducts(request, sagaId))
+        assertThatCode(() -> restaurantApi.validateAndReserveStock(request, sagaId))
                 .doesNotThrowAnyException();
 
         RecordedRequest recordedRequest;
-        try{
+        try {
             recordedRequest = server.takeRequest();
             assertThat(recordedRequest.getMethod()).isEqualTo("POST");
-            assertThat(recordedRequest.getPath()).isEqualTo("/internal/restaurants/"+request.getRestaurantId()+"/validate");
+            assertThat(recordedRequest.getPath()).isEqualTo(
+                    "/internal/restaurants/" + request.getRestaurantId() + "/validate");
 
             JsonNode body = objectMapper.readTree(recordedRequest.getBody().readUtf8());
             assertThat(body.get("sagaId").asText()).isEqualTo(sagaId.toString());
@@ -87,7 +88,7 @@ class RestaurantApiImplTest {
         CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
 
         //when, then
-        assertThatThrownBy(()->restaurantApi.validRestaurantAndProducts(request, UUID.randomUUID()))
+        assertThatThrownBy(() -> restaurantApi.validateAndReserveStock(request, UUID.randomUUID()))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
@@ -105,7 +106,7 @@ class RestaurantApiImplTest {
         CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
 
         //when, then
-        assertThatThrownBy(() -> restaurantApi.validRestaurantAndProducts(request, UUID.randomUUID()))
+        assertThatThrownBy(() -> restaurantApi.validateAndReserveStock(request, UUID.randomUUID()))
                 .isInstanceOf(RestaurantServiceException.class)
                 .hasMessage("DB down");
     }
@@ -120,7 +121,7 @@ class RestaurantApiImplTest {
         CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
 
         //when, then
-        assertThatThrownBy(() -> apiWithDeadUrl.validRestaurantAndProducts(request, UUID.randomUUID()))
+        assertThatThrownBy(() -> apiWithDeadUrl.validateAndReserveStock(request, UUID.randomUUID()))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
