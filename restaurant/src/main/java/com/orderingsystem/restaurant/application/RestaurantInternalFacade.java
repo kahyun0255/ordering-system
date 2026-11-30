@@ -1,7 +1,6 @@
 package com.orderingsystem.restaurant.application;
 
 import com.orderingsystem.restaurant.application.dto.request.RestaurantValidationApplicationRequest;
-import com.orderingsystem.restaurant.application.dto.request.RestaurantValidationApplicationRequest.Item;
 import com.orderingsystem.restaurant.domain.model.Restaurant;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;

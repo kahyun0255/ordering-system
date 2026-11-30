@@ -18,7 +18,7 @@ public class RestaurantValidationApplicationRequest {
 
     public Map<UUID, Integer> toReservationQuantities() {
         Map<UUID, Integer> quantities = new LinkedHashMap<>();
-        for (Item item : items){
+        for (Item item : items) {
             quantities.merge(item.getProductId(), item.getQuantity(), Integer::sum);
         }
         return quantities;

@@ -22,10 +22,10 @@ public class ReservationExpiryScheduler {
 
     @Scheduled(cron = "${stock.reserve.expire.cron}")
     public void releaseExpiredReservations() {
-        int releasedCount = inventoryFacade.releaseExpiredReservations(Instant.now().getEpochSecond(), batchSize);
+        int expiredCount = inventoryFacade.releaseExpiredReservations(Instant.now().getEpochSecond(), batchSize);
 
-        if (releasedCount > 0) {
-            log.info("유효 시간이 지난 재고 예약 {}건의 해제를 처리했습니다.", releasedCount);
+        if (expiredCount > 0) {
+            log.info("유효 시간이 지난 재고 예약 {}건의 해제를 처리했습니다.", expiredCount);
         }
     }
 

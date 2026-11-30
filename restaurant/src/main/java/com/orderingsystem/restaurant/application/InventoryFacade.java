@@ -49,12 +49,14 @@ public class InventoryFacade {
         if (confirmed != null && !confirmed.isEmpty()) {
             inventoryService.cancel(confirmed, orderId, sagaId);
             stockCachePort.restoreConfirmed(confirmed, orderId);
+            return;
         }
 
         Map<Object, Object> history = stockCachePort.getHistory(sagaId);
         if (history != null && !history.isEmpty()) {
             stockCachePort.cancelReservation(history, sagaId);
             inventoryService.cancelReservation(orderId);
+            return;
         }
 
         log.warn("취소할 Redis 상태가 없습니다. orderId={}, sagaId={}", orderId, sagaId);
