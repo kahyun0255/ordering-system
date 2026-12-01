@@ -21,17 +21,26 @@ public class InventoryFacade {
     }
 
     public void confirm(UUID sagaId, UUID orderId) {
+        // Redis 확정 뒤 DB 커밋이 실패해 다시 들어온 경우 : Redis는 이미 확정되었으므로 DB 재고만 차감.
+        Map<Object, Object> confirmed = stockCachePort.getConfirmed(orderId);
+        if (confirmed != null && !confirmed.isEmpty()) {
+            log.info("Redis 재고가 이미 확정된 주문입니다. DB 재고만 차감합니다. OrderId : [{}]", orderId);
+            inventoryService.confirm(confirmed);
+            return;
+        }
+
         Map<Object, Object> history = stockCachePort.getHistory(sagaId);
         if (history == null || history.isEmpty()) {
-            log.warn("재고 예약 내역이 존재하지 않습니다. sagaId = {}", sagaId);
-            return;
+            log.warn("확정할 재고 예약 내역이 존재하지 않습니다. sagaId : [{}]", sagaId);
+            throw new IllegalStateException("확정할 재고 예약 내역이 존재하지 않습니다.");
         }
 
-        if (!stockCachePort.confirm(history, sagaId, orderId)) {
-            return;
-        }
-
+        // DB 차감을 먼저 하고 Redis를 확정한다. Redis가 실패하면 같은 트랜잭션의 DB 차감도 롤백된다.
         inventoryService.confirm(history);
+        if (!stockCachePort.confirm(history, sagaId, orderId)) {
+            log.info("이미 확정되었거나 해제된 재고 예약입니다. SagaId : [{}]", sagaId);
+            throw new IllegalStateException("이미 확정되었거나 해제된 재고 예약입니다.");
+        }
     }
 
     public void cancelByState(ProductRequest productRequest) {

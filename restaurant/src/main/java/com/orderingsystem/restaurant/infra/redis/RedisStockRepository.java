@@ -143,12 +143,14 @@ public class RedisStockRepository implements StockCachePort {
 
         keys.add(historyKey(sagaId));
         keys.add(reservationExpiryKey);
+        keys.add(confirmedKey(orderId));
         args.add(sagaId.toString());
 
         history.forEach((productId, quantityStr) -> {
             UUID pid = UUID.fromString(productId.toString());
             keys.add(stockKey(pid));
             keys.add(reserveKey(pid));
+            args.add(pid.toString());
             args.add(quantityStr.toString());
         });
 
@@ -157,14 +159,15 @@ public class RedisStockRepository implements StockCachePort {
         if (result == null || result == -1) {
             throw new IllegalStateException("재고 데이터가 존재하지 않습니다. " + history.keySet());
         }
+        if (result == -2) {
+            throw new IllegalStateException("Redis 재고가 확정할 수량보다 적습니다. " + history.keySet());
+        }
         if (result == 0) {
             log.warn("이미 확정되었거나 해제된 재고 예약입니다. SagaId : [{}]", sagaId);
             return false;
         }
 
-        redisTemplate.opsForHash().putAll(confirmedKey(orderId), history);
-
-        log.info("{} 주문 예약 확정 완료. Redis 실제 재고 차감 및 예약 해제", sagaId);
+        log.info("{} 주문 예약 확정 완료. Redis 실제 재고 차감, 예약 해제, 확정 내역 기록", sagaId);
         return true;
     }
 

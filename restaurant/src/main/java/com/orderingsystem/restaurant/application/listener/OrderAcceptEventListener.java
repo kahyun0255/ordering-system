@@ -16,10 +16,11 @@ public class OrderAcceptEventListener {
 
     private final InventoryFacade inventoryFacade;
 
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    public void onOrderAccepted(OrderAcceptedEvent orderAcceptedEvent){
+    // 주문 접수 트랜잭션 안에서 재고를 확정한다. 확정에 실패하면 주문 접수도 함께 롤백되어 Kafka가 메시지를 다시 보낸다.
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+    public void onOrderAccepted(OrderAcceptedEvent orderAcceptedEvent) {
         UUID sagaId = orderAcceptedEvent.getSagaId();
-        UUID orderId= orderAcceptedEvent.getOrderApproval().getOrderId();
+        UUID orderId = orderAcceptedEvent.getOrderApproval().getOrderId();
         inventoryFacade.confirm(sagaId, orderId);
         log.info("{} 주문 접수 이벤트 수신 후 재고 확정 처리 완료.", sagaId);
     }

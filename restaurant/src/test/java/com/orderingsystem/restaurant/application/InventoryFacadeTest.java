@@ -48,20 +48,20 @@ class InventoryFacadeTest {
         then(stockCachePort).should().reserve(quantities, sagaId);
     }
 
-    @DisplayName("예약 내역이 없으면 Redis 확정과 DB 차감을 모두 호출하지 않는다.")
+    @DisplayName("확정 내역도 예약 내역도 없으면 예외를 던져 주문 접수 트랜잭션을 롤백시킨다.")
     @Test
-    void shouldNotCallConfirm_whenHistoryIsEmpty() {
+    void shouldThrowException_whenNeitherConfirmedNorHistoryExists() {
         //given
         UUID sagaId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
+        given(stockCachePort.getConfirmed(orderId)).willReturn(Map.of());
         given(stockCachePort.getHistory(sagaId)).willReturn(Map.of());
 
-        //when
-        inventoryFacade.confirm(sagaId, orderId);
-
-        //then
-        then(stockCachePort).should(never()).confirm(any(), any(), any());
+        //when, then
+        assertThatThrownBy(() -> inventoryFacade.confirm(sagaId, orderId))
+                .isInstanceOf(IllegalStateException.class);
         then(inventoryService).should(never()).confirm(any());
+        then(stockCachePort).should(never()).confirm(any(), any(), any());
     }
 
     @DisplayName("만료된 예약이 없으면 0을 반환하고 예약 해제를 호출하지 않는다.")
@@ -79,32 +79,33 @@ class InventoryFacadeTest {
         then(stockCachePort).should(never()).cancelReservation(any(), any());
     }
 
-    @DisplayName("Redis 확정이 실패(이미 해제된 예약)하면 DB 재고를 차감하지 않는다.")
+    @DisplayName("Redis 확정이 실패(이미 해제된 예약)하면 예외를 던져 먼저 한 DB 차감까지 롤백시킨다.")
     @Test
-    void shouldNotDecreaseDbStock_whenRedisConfirmReturnsFalse() {
+    void shouldThrowException_whenRedisConfirmReturnsFalse() {
         //given
         UUID sagaId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
         Map<Object, Object> history = Map.of(UUID.randomUUID().toString(), "2");
 
+        given(stockCachePort.getConfirmed(orderId)).willReturn(Map.of());
         given(stockCachePort.getHistory(sagaId)).willReturn(history);
         given(stockCachePort.confirm(history, sagaId, orderId)).willReturn(false);
 
-        //when
-        inventoryFacade.confirm(sagaId, orderId);
-
-        //then
-        then(inventoryService).should(never()).confirm(any());
+        //when, then
+        assertThatThrownBy(() -> inventoryFacade.confirm(sagaId, orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("이미 확정되었거나 해제된 재고 예약입니다.");
     }
 
-    @DisplayName("Redis 확정이 성공하면 DB 재고를 차감한다.")
+    @DisplayName("예약 내역이 있으면 DB 재고를 먼저 차감하고 Redis 재고를 확정한다.")
     @Test
-    void shouldDecreaseDbStock_whenRedisConfirmReturnsTrue() {
+    void shouldDecreaseDbStockBeforeRedisConfirm_whenReservationExists() {
         //given
         UUID sagaId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
         Map<Object, Object> history = Map.of(UUID.randomUUID().toString(), "2");
 
+        given(stockCachePort.getConfirmed(orderId)).willReturn(Map.of());
         given(stockCachePort.getHistory(sagaId)).willReturn(history);
         given(stockCachePort.confirm(history, sagaId, orderId)).willReturn(true);
 
@@ -112,7 +113,27 @@ class InventoryFacadeTest {
         inventoryFacade.confirm(sagaId, orderId);
 
         //then
-        then(inventoryService).should().confirm(history);
+        InOrder inOrder = inOrder(inventoryService, stockCachePort);
+        then(inventoryService).should(inOrder).confirm(history);
+        then(stockCachePort).should(inOrder).confirm(history, sagaId, orderId);
+    }
+
+    @DisplayName("Redis가 이미 확정된 주문이면 Redis는 건너뛰고 확정 내역으로 DB 재고만 차감한다.")
+    @Test
+    void shouldDecreaseOnlyDbStock_whenRedisIsAlreadyConfirmed() {
+        //given
+        UUID sagaId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        Map<Object, Object> confirmed = Map.of(UUID.randomUUID().toString(), "2");
+        given(stockCachePort.getConfirmed(orderId)).willReturn(confirmed);
+
+        //when
+        inventoryFacade.confirm(sagaId, orderId);
+
+        //then
+        then(inventoryService).should().confirm(confirmed);
+        then(stockCachePort).should(never()).getHistory(any());
+        then(stockCachePort).should(never()).confirm(any(), any(), any());
     }
 
     @DisplayName("history가 비어 있어도 예약 해제를 위임해 만료 목록을 정리한다.")

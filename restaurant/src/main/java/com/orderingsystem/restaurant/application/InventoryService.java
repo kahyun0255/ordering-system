@@ -20,7 +20,6 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -34,7 +33,7 @@ public class InventoryService {
     private final RestaurantDataMapper restaurantDataMapper;
     private final ProcessedMessageRepository processedMessageRepository;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional
     public void confirm(Map<Object, Object> history) {
         Map<UUID, Integer> productMap = new HashMap<>();
         List<UUID> productIds = new ArrayList<>();

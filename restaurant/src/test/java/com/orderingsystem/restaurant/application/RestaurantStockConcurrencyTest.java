@@ -97,6 +97,7 @@ public class RestaurantStockConcurrencyTest {
         for (int i = 0; i < treadCount; i++) {
             executor.submit(() -> {
                 UUID sagaId = UUID.randomUUID();
+                UUID orderId = UUID.randomUUID();
                 try {
                     inventoryFacade.reserve(Map.of(productId, 3), sagaId);
                     inventoryFacade.confirm(sagaId, orderId);

@@ -1,6 +1,7 @@
 package com.orderingsystem.restaurant.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orderingsystem.common.domain.Money;
 import com.orderingsystem.common.util.RedisTransaction;
@@ -143,17 +144,18 @@ class InventoryReservationIntegrationTest {
         inventoryFacade.cancelReservation(otherSagaId);
     }
 
-    @DisplayName("예약이 이미 해제된 뒤 확정을 요청하면 Redis와 DB 재고를 차감하지 않는다.")
+    @DisplayName("예약이 이미 해제된 뒤 확정을 요청하면 예외가 발생하고 Redis와 DB 재고는 차감되지 않는다.")
     @Test
-    void shouldNotDecreaseStock_whenConfirmAfterReservationReleased() {
+    void shouldThrowExceptionAndNotDecreaseStock_whenConfirmAfterReservationReleased() {
         //given
         inventoryFacade.reserve(Map.of(productId, 2), sagaId);
         inventoryFacade.cancelReservation(sagaId);
 
-        //when
-        inventoryFacade.confirm(sagaId, orderId);
+        //when, then
+        assertThatThrownBy(() -> inventoryFacade.confirm(sagaId, orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("확정할 재고 예약 내역이 존재하지 않습니다.");
 
-        //then
         assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("10");
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(10);
     }
