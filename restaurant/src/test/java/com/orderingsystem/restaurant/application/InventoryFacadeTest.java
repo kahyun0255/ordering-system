@@ -1,18 +1,22 @@
 package com.orderingsystem.restaurant.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 
+import com.orderingsystem.restaurant.application.dto.request.ProductRequest;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -25,9 +29,6 @@ class InventoryFacadeTest {
 
     @Mock
     private InventoryService inventoryService;
-
-    @Mock
-    private OrderCancelService orderCancelService;
 
     @InjectMocks
     private InventoryFacade inventoryFacade;
@@ -147,6 +148,64 @@ class InventoryFacadeTest {
         //then
         assertThat(expiredCount).isEqualTo(2);
         then(stockCachePort).should().cancelReservation(Map.of(), sagaId);
+    }
+
+    @DisplayName("확정된 재고를 보상할 때 DB 복구를 먼저 하고 Redis 복구를 나중에 한다.")
+    @Test
+    void shouldRestoreDbBeforeRedis_whenConfirmedStockExists() {
+        //given
+        ProductRequest productRequest = productRequest();
+        Map<Object, Object> confirmed = Map.of(UUID.randomUUID().toString(), "2");
+        given(stockCachePort.getConfirmed(productRequest.getOrderId())).willReturn(confirmed);
+
+        //when
+        inventoryFacade.cancelByState(productRequest);
+
+        //then
+        InOrder inOrder = inOrder(inventoryService, stockCachePort);
+        then(inventoryService).should(inOrder).cancel(confirmed, productRequest);
+        then(stockCachePort).should(inOrder).restoreConfirmed(confirmed, productRequest.getOrderId());
+    }
+
+    @DisplayName("DB 재고 복구가 실패하면 Redis 재고를 복구하지 않아 메시지가 다시 오면 처음부터 다시 복구할 수 있다.")
+    @Test
+    void shouldNotRestoreRedisStock_whenDbRestoreFails() {
+        //given
+        ProductRequest productRequest = productRequest();
+        Map<Object, Object> confirmed = Map.of(UUID.randomUUID().toString(), "2");
+        given(stockCachePort.getConfirmed(productRequest.getOrderId())).willReturn(confirmed);
+        willThrow(new IllegalStateException("DB 오류")).given(inventoryService).cancel(confirmed, productRequest);
+
+        //when, then
+        assertThatThrownBy(() -> inventoryFacade.cancelByState(productRequest))
+                .isInstanceOf(IllegalStateException.class);
+        then(stockCachePort).should(never()).restoreConfirmed(any(), any());
+    }
+
+    @DisplayName("예약만 된 재고를 보상할 때 DB 처리를 먼저 하고 Redis 예약 해제를 나중에 한다.")
+    @Test
+    void shouldCancelDbReservationBeforeRedis_whenOnlyReservationExists() {
+        //given
+        ProductRequest productRequest = productRequest();
+        Map<Object, Object> history = Map.of(UUID.randomUUID().toString(), "2");
+        given(stockCachePort.getConfirmed(productRequest.getOrderId())).willReturn(Map.of());
+        given(stockCachePort.getHistory(productRequest.getSagaId())).willReturn(history);
+
+        //when
+        inventoryFacade.cancelByState(productRequest);
+
+        //then
+        InOrder inOrder = inOrder(inventoryService, stockCachePort);
+        then(inventoryService).should(inOrder).cancelReservation(productRequest);
+        then(stockCachePort).should(inOrder).cancelReservation(history, productRequest.getSagaId());
+    }
+
+    private ProductRequest productRequest() {
+        return ProductRequest.builder()
+                .id(UUID.randomUUID())
+                .orderId(UUID.randomUUID())
+                .sagaId(UUID.randomUUID())
+                .build();
     }
 
 }

@@ -1,7 +1,6 @@
 package com.orderingsystem.restaurant.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.BDDMockito.given;
 
 import com.orderingsystem.common.domain.Money;
 import com.orderingsystem.common.domain.status.OrderApprovalStatus;
@@ -11,7 +10,9 @@ import com.orderingsystem.restaurant.domain.model.Product;
 import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
 import com.orderingsystem.restaurant.domain.repository.ProductRepository;
+import com.orderingsystem.restaurant.domain.repository.outbox.ProcessedMessageRepository;
 import java.math.BigDecimal;
+import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,7 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -32,9 +33,6 @@ class InventoryFacadeCancelTest {
 
     @Autowired
     private InventoryFacade inventoryFacade;
-
-    @MockitoBean
-    private OrderCancelService orderCancelService;
 
     @Autowired
     private RedisTemplate<String, String> redisTemplate;
@@ -44,6 +42,12 @@ class InventoryFacadeCancelTest {
 
     @Autowired
     private OrderApprovalRepository orderApprovalRepository;
+
+    @Autowired
+    private ProcessedMessageRepository processedMessageRepository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @Value("${key.stock}")
     private String stockKey;
@@ -127,8 +131,6 @@ class InventoryFacadeCancelTest {
         assertThat(beforeProduct.get().getQuantity()).isEqualTo(90L);
 
         ProductRequest productRequest = productRequest();
-        given(orderCancelService.checkAndMarkProcessed(productRequest, MessageType.INVENTORY_COMPENSATE)).willReturn(
-                true);
 
         //when
         inventoryFacade.cancelByState(productRequest);
@@ -173,8 +175,6 @@ class InventoryFacadeCancelTest {
         assertThat(beforeProduct.get().getQuantity()).isEqualTo(100L);
 
         ProductRequest productRequest = productRequest();
-        given(orderCancelService.checkAndMarkProcessed(productRequest, MessageType.INVENTORY_COMPENSATE)).willReturn(
-                true);
 
         //when
         inventoryFacade.cancelByState(productRequest);
@@ -220,9 +220,43 @@ class InventoryFacadeCancelTest {
         assertThat(orderApprovalRepository.findByOrderId(orderId)).isEmpty();
     }
 
-    @DisplayName("메시지가 이미 처리되었을 경우, 아무런 일도 발생하지 않고 중단된다.")
+    @DisplayName("DB 재고 복구는 끝났지만 Redis 복구가 실패해 메시지가 다시 오면, DB는 다시 복구하지 않고 Redis 재고만 복구한다.")
     @Test
-    void shouldDoNothing_whenMessageAlreadyProcessed() {
+    void shouldRestoreOnlyRedisStock_whenDbRestoreIsAlreadyProcessed() {
+        //given
+        OrderApproval orderApproval = OrderApproval.builder()
+                .id(UUID.randomUUID())
+                .orderId(orderId)
+                .status(OrderApprovalStatus.CANCELLED)
+                .restaurantId(restaurantId)
+                .build();
+        orderApprovalRepository.save(orderApproval);
+
+        redisTemplate.opsForValue().set(stockKey + productId, "100");
+        inventoryFacade.reserve(Map.of(productId, 10), sagaId);
+        inventoryFacade.confirm(sagaId, orderId);
+
+        // 이전 시도에서 DB 복구와 처리 완료 표시는 커밋됐고 Redis 복구만 실패한 상황을 만든다
+        Product product = productRepository.findById(productId).orElseThrow();
+        product.increaseStock(10);
+        productRepository.save(product);
+
+        ProductRequest productRequest = productRequest();
+        transactionTemplate.executeWithoutResult(status -> processedMessageRepository.insertIgnore(
+                productRequest.getId(), MessageType.INVENTORY_COMPENSATE.name(), ZonedDateTime.now()));
+
+        //when
+        inventoryFacade.cancelByState(productRequest);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("100");
+        assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(100);
+        assertThat(redisTemplate.hasKey(confirmedKey + orderId)).isFalse();
+    }
+
+    @DisplayName("보상이 모두 끝난 뒤 같은 메시지가 다시 와도 재고가 두 번 복구되지 않는다.")
+    @Test
+    void shouldNotRestoreTwice_whenCompensationIsAlreadyCompleted() {
         //given
         OrderApproval orderApproval = OrderApproval.builder()
                 .id(UUID.randomUUID())
@@ -233,32 +267,34 @@ class InventoryFacadeCancelTest {
         orderApprovalRepository.save(orderApproval);
 
         redisTemplate.opsForValue().set(stockKey + productId, "100");
-
         inventoryFacade.reserve(Map.of(productId, 10), sagaId);
         inventoryFacade.confirm(sagaId, orderId);
 
-        String beforeStock = redisTemplate.opsForValue().get(stockKey + productId);
-        assertThat(beforeStock).isEqualTo("90");
-
-        Optional<Product> beforeProduct = productRepository.findById(productId);
-        assertThat(beforeProduct.get().getQuantity()).isEqualTo(90L);
-
         ProductRequest productRequest = productRequest();
-        given(orderCancelService.checkAndMarkProcessed(productRequest, MessageType.INVENTORY_COMPENSATE)).willReturn(
-                false);
+        inventoryFacade.cancelByState(productRequest);
 
         //when
         inventoryFacade.cancelByState(productRequest);
 
         //then
-        String afterStock = redisTemplate.opsForValue().get(stockKey + productId);
-        assertThat(afterStock).isEqualTo("90");
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("100");
+        assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(100);
+    }
 
-        Optional<Product> afterProduct = productRepository.findById(productId);
-        assertThat(afterProduct.get().getQuantity()).isEqualTo(90L);
+    @DisplayName("주문 접수 전(OrderApproval 없음)에 보상이 오면 예외 없이 Redis 예약만 해제한다.")
+    @Test
+    void shouldCancelOnlyRedisReservation_whenOrderApprovalDoesNotExist() {
+        //given
+        redisTemplate.opsForValue().set(stockKey + productId, "100");
+        inventoryFacade.reserve(Map.of(productId, 10), sagaId);
 
-        Optional<OrderApproval> afterOrderApproval = orderApprovalRepository.findById(orderApproval.getId());
-        assertThat(afterOrderApproval.get().getStatus()).isEqualTo(orderApproval.getStatus());
+        //when
+        inventoryFacade.cancelByState(productRequest());
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(reserveKey + productId)).isEqualTo("0");
+        assertThat(redisTemplate.hasKey(historyKey + sagaId)).isFalse();
+        assertThat(orderApprovalRepository.findByOrderId(orderId)).isEmpty();
     }
 
 }

@@ -49,12 +49,14 @@ public class RedisStockRepository implements StockCachePort {
     private String reserveLua;
     private String confirmLua;
     private String cancelReservationLua;
+    private String restoreConfirmedLua;
 
     @PostConstruct
     public void init() throws IOException {
         reserveLua = loadScript("lua/reserve.lua");
         confirmLua = loadScript("lua/confirm.lua");
         cancelReservationLua = loadScript("lua/cancelReservation.lua");
+        restoreConfirmedLua = loadScript("lua/restoreConfirmed.lua");
     }
 
     private String loadScript(String path) throws IOException {
@@ -220,12 +222,25 @@ public class RedisStockRepository implements StockCachePort {
             return;
         }
 
-        confirmed.forEach((pid, qty) -> {
-            UUID productId = UUID.fromString(pid.toString());
-            redisTemplate.opsForValue().increment(stockKey(productId), Long.parseLong(qty.toString()));
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setScriptText(restoreConfirmedLua);
+        script.setResultType(Long.class);
+
+        List<String> keys = new ArrayList<>();
+        List<String> args = new ArrayList<>();
+
+        keys.add(confirmedKey(orderId));
+        confirmed.forEach((pId, quantityStr) -> {
+            keys.add(stockKey(UUID.fromString(pId.toString())));
+            args.add(quantityStr.toString());
         });
 
-        redisTemplate.delete(confirmedKey(orderId));
+        Long result = redisTemplate.execute(script, keys, args.toArray());
+
+        if (result == null || result == 0) {
+            log.info("이미 복구된 주문입니다. Redis 재고를 다시 복구하지 않습니다. OrderId : [{}]", orderId);
+            return;
+        }
 
         log.info("[{}] 주문 거절/취소에 따른 재고 복구 완료.", orderId);
     }

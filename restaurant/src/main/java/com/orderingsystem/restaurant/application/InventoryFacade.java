@@ -1,7 +1,6 @@
 package com.orderingsystem.restaurant.application;
 
 import com.orderingsystem.restaurant.application.dto.request.ProductRequest;
-import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -16,7 +15,6 @@ public class InventoryFacade {
 
     private final StockCachePort stockCachePort;
     private final InventoryService inventoryService;
-    private final OrderCancelService orderCancelService;
 
     public void reserve(Map<UUID, Integer> quantities, UUID sagaId) {
         stockCachePort.reserve(quantities, sagaId);
@@ -37,29 +35,26 @@ public class InventoryFacade {
     }
 
     public void cancelByState(ProductRequest productRequest) {
-        log.info("주문 취소로 인한 재고 복구 진행. orderId : [{}]", productRequest.getOrderId());
-        if (!orderCancelService.checkAndMarkProcessed(productRequest, MessageType.INVENTORY_COMPENSATE)) {
-            return;
-        }
-
         UUID orderId = productRequest.getOrderId();
         UUID sagaId = productRequest.getSagaId();
+        log.info("주문 취소로 인한 재고 복구 진행. OrderId : [{}]", orderId);
 
         Map<Object, Object> confirmed = stockCachePort.getConfirmed(orderId);
         if (confirmed != null && !confirmed.isEmpty()) {
-            inventoryService.cancel(confirmed, orderId, sagaId);
+            inventoryService.cancel(confirmed, productRequest);
             stockCachePort.restoreConfirmed(confirmed, orderId);
             return;
         }
 
         Map<Object, Object> history = stockCachePort.getHistory(sagaId);
         if (history != null && !history.isEmpty()) {
+            inventoryService.cancelReservation(productRequest);
             stockCachePort.cancelReservation(history, sagaId);
-            inventoryService.cancelReservation(orderId);
             return;
         }
 
-        log.warn("취소할 Redis 상태가 없습니다. orderId={}, sagaId={}", orderId, sagaId);
+        log.info("복구할 Redis 재고 상태가 없습니다. 이미 복구되었거나 예약되지 않은 주문입니다. orderId : [{}], sagaId : [{}]",
+                orderId, sagaId);
     }
 
     public void cancelReservation(UUID sagaId) {

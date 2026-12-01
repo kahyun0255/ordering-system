@@ -623,4 +623,36 @@ class RedisStockRepositoryTest {
         assertThat(expired).isEmpty();
     }
 
+    @DisplayName("확정 내역이 있으면 재고를 복구하고 확정 내역을 삭제한다.")
+    @Test
+    void shouldRestoreStockAndDeleteConfirmed_whenConfirmedExists() {
+        //given
+        redisTemplate.opsForValue().set(stockKey + productId, "7");
+        redisTemplate.opsForHash().put(confirmedKey + orderId, productId.toString(), "3");
+        Map<Object, Object> confirmed = redisStockRepository.getConfirmed(orderId);
+
+        //when
+        redisStockRepository.restoreConfirmed(confirmed, orderId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("10");
+        assertThat(redisTemplate.hasKey(confirmedKey + orderId)).isFalse();
+    }
+
+    @DisplayName("같은 주문의 재고 복구가 두 번 호출되어도 재고는 한 번만 복구된다.")
+    @Test
+    void shouldRestoreStockOnlyOnce_whenRestoreConfirmedIsCalledTwice() {
+        //given
+        redisTemplate.opsForValue().set(stockKey + productId, "7");
+        redisTemplate.opsForHash().put(confirmedKey + orderId, productId.toString(), "3");
+        Map<Object, Object> confirmed = redisStockRepository.getConfirmed(orderId);
+
+        //when
+        redisStockRepository.restoreConfirmed(confirmed, orderId);
+        redisStockRepository.restoreConfirmed(confirmed, orderId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("10");
+    }
+
 }
