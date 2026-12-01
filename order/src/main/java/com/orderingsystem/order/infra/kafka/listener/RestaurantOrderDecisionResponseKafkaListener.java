@@ -1,7 +1,6 @@
 package com.orderingsystem.order.infra.kafka.listener;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.status.DebeziumOp;
 import com.orderingsystem.common.domain.status.OrderApprovalStatus;
@@ -16,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.listener.BatchListenerFailedException;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
@@ -38,55 +38,59 @@ public class RestaurantOrderDecisionResponseKafkaListener implements KafkaConsum
                         @Header(KafkaHeaders.RECEIVED_PARTITION) List<Integer> partitions,
                         @Header(KafkaHeaders.OFFSET) List<Long> offsets) {
 
-        log.info("{}개의 Restaurant Accept Response 메시지를 받았습니다. keys : {}, partitions : {}, offsets : {}",
+        log.info("{}개의 Restaurant Order Decision Response 메시지를 받았습니다. keys : {}, partitions : {}, offsets : {}",
                 messages.size(), keys.toString(), partitions.toString(), offsets.toString());
 
-        messages.forEach(message -> {
+        for (int index = 0; index < messages.size(); index++) {
             try {
-                RestaurantResponseDebeziumMessage restaurantResponseDebeziumMessage =
-                        objectMapper.readValue(message, RestaurantResponseDebeziumMessage.class);
-
-                if (restaurantResponseDebeziumMessage.getBefore() == null &&
-                        restaurantResponseDebeziumMessage.getOp().equals(DebeziumOp.CREATE.getValue())) {
-                    RestaurantOrderDecisionMessage responseMessage = getRestaurantApprovalResponseMessage(
-                            restaurantResponseDebeziumMessage);
-
-                    if (OrderApprovalStatus.ACCEPTED.name().equals(responseMessage.getOrderApprovalStatus().name())) {
-                        log.info("주문 접수 진행. Order Id : {}", responseMessage.getOrderId());
-                        orderRestaurantAcceptService.process(responseMessage.toDecisionResponse(
-                                UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())));
-                    } else if (OrderApprovalStatus.DECLINED.name()
-                            .equals(responseMessage.getOrderApprovalStatus().name())) {
-                        log.info("주문 접수 거절 진행. Order Id :{}", responseMessage.getOrderId());
-                        orderRestaurantAcceptService.rollback(responseMessage.toDecisionResponse(
-                                UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())));
-                    } else if (OrderApprovalStatus.APPROVED.name()
-                            .equals(responseMessage.getOrderApprovalStatus().name())) {
-                        log.info("주문 승인 진행. Order Id : {}", responseMessage.getOrderId());
-                        orderRestaurantApprovalService.approve(responseMessage.toDecisionResponse(
-                                UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())));
-                    } else if (OrderApprovalStatus.REJECTED.name()
-                            .equals(responseMessage.getOrderApprovalStatus().name())) {
-                        log.info("주문 거절 진행. Order Id : {}", responseMessage.getOrderId());
-                        orderRestaurantApprovalService.rejecting(responseMessage.toDecisionResponse(
-                                UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())
-                        ));
-                    }
-                }
-            } catch (JsonMappingException e) {
-                log.error("RestaurantApprovalResponseMessage Json 매핑에 실패했습니다. error : {}", e.getMessage());
-                throw new RuntimeException(e);
+                handleRestaurantOrderDecision(messages.get(index));
             } catch (JsonProcessingException e) {
-                log.error("RestaurantApprovalResponseMessage Json 프로세싱에 실패했습니다. error : {}", e.getMessage());
-                throw new RuntimeException(e);
+                log.error("RestaurantOrderDecisionMessage Json 파싱에 실패했습니다. offset : {}, error : {}",
+                        offsets.get(index), e.getMessage());
+                throw new BatchListenerFailedException("RestaurantOrderDecisionMessage Json 파싱 실패", e, index);
             } catch (OptimisticLockingFailureException e) {
-                //NO-OP
-                log.error("Caught optimistic locking exception in RestaurantApprovalResponseKafkaListener");
+                log.error("레스토랑 응답 처리 중 낙관적 락 충돌이 발생했습니다. offset : {}", offsets.get(index));
+                throw new BatchListenerFailedException("레스토랑 응답 처리 중 낙관적 락 충돌", e, index);
+            } catch (RuntimeException e) {
+                throw new BatchListenerFailedException("레스토랑 응답 처리 실패", e, index);
             }
-        });
+        }
     }
 
-    private RestaurantOrderDecisionMessage getRestaurantApprovalResponseMessage(
+    private void handleRestaurantOrderDecision(String message) throws JsonProcessingException {
+        RestaurantResponseDebeziumMessage restaurantResponseDebeziumMessage =
+                objectMapper.readValue(message, RestaurantResponseDebeziumMessage.class);
+
+        if (restaurantResponseDebeziumMessage.getBefore() == null &&
+                restaurantResponseDebeziumMessage.getOp().equals(DebeziumOp.CREATE.getValue())) {
+            RestaurantOrderDecisionMessage responseMessage = toRestaurantOrderDecisionMessage(
+                    restaurantResponseDebeziumMessage);
+
+            if (OrderApprovalStatus.ACCEPTED.name().equals(responseMessage.getOrderApprovalStatus().name())) {
+                log.info("주문 접수 진행. Order Id : {}", responseMessage.getOrderId());
+                orderRestaurantAcceptService.process(responseMessage.toDecisionResponse(
+                        UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())));
+            } else if (OrderApprovalStatus.DECLINED.name()
+                    .equals(responseMessage.getOrderApprovalStatus().name())) {
+                log.info("주문 접수 거절 진행. Order Id :{}", responseMessage.getOrderId());
+                orderRestaurantAcceptService.rollback(responseMessage.toDecisionResponse(
+                        UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())));
+            } else if (OrderApprovalStatus.APPROVED.name()
+                    .equals(responseMessage.getOrderApprovalStatus().name())) {
+                log.info("주문 승인 진행. Order Id : {}", responseMessage.getOrderId());
+                orderRestaurantApprovalService.approve(responseMessage.toDecisionResponse(
+                        UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())));
+            } else if (OrderApprovalStatus.REJECTED.name()
+                    .equals(responseMessage.getOrderApprovalStatus().name())) {
+                log.info("주문 거절 진행. Order Id : {}", responseMessage.getOrderId());
+                orderRestaurantApprovalService.rejecting(responseMessage.toDecisionResponse(
+                        UUID.fromString(restaurantResponseDebeziumMessage.getAfter().getId())
+                ));
+            }
+        }
+    }
+
+    private RestaurantOrderDecisionMessage toRestaurantOrderDecisionMessage(
             RestaurantResponseDebeziumMessage restaurantResponseDebeziumMessage) throws JsonProcessingException {
         RestaurantOrderDecisionMessage restaurantOrderDecisionMessage =
                 objectMapper.readValue(restaurantResponseDebeziumMessage.getAfter().getPayload(),
@@ -101,4 +105,5 @@ public class RestaurantOrderDecisionResponseKafkaListener implements KafkaConsum
                 .failureMessages(restaurantOrderDecisionMessage.getFailureMessages())
                 .build();
     }
+
 }

@@ -14,7 +14,6 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
-import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
@@ -67,10 +66,8 @@ public class CouponRequestKafkaListener implements KafkaSingleConsumer<String> {
                 }
             }
         } catch (JsonProcessingException e) {
-            log.error("CouponRequestMessage Json 파싱에 실패했습니다.", e);
-        } catch (OptimisticLockingFailureException e) {
-            //NO-OP
-            log.error("Caught optimistic locking exception in CouponRequestKafkaListener");
+            log.error("CouponRequestMessage Json 파싱에 실패했습니다. offset : {}", offset, e);
+            throw new CouponApplicationException("CouponRequestMessage Json 파싱 실패", e);
         } catch (DataAccessException e) {
             Throwable root = e.getRootCause();
             if (root instanceof SQLException sqlEx && "23000".equals(sqlEx.getSQLState())
@@ -78,6 +75,7 @@ public class CouponRequestKafkaListener implements KafkaSingleConsumer<String> {
                 //NO-OP
                 log.warn("유니크 제약 위반 발생. Sql Status : {}", sqlEx.getSQLState());
             } else {
+                // 낙관적 락 충돌(OptimisticLockingFailureException)도 여기서 던져져 ErrorHandler가 재시도 후 DLT로 보낸다
                 throw new CouponApplicationException("DB 예외 발생", e);
             }
         }

@@ -5,8 +5,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.status.DebeziumOp;
 import com.orderingsystem.common.domain.status.OrderStatus;
@@ -27,6 +29,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 @ExtendWith(MockitoExtension.class)
 class PaymentRequestKafkaListenerTest {
@@ -109,6 +112,34 @@ class PaymentRequestKafkaListenerTest {
                 .paymentOrderStatus(PaymentOrderStatus.CANCELLED)
                 .failureMessage(List.of())
                 .build();
+    }
+
+    @Test
+    @DisplayName("결제 취소 중 낙관적 락 충돌이 나면 예외를 삼키지 않고 PaymentApplicationException으로 감싸 던진다")
+    void shouldThrowPaymentApplicationException_whenOptimisticLockingFailureOccurs() {
+        //given
+        given(after.getOrderStatus()).willReturn(OrderStatus.CANCELLING.name());
+        willThrow(new OptimisticLockingFailureException("version conflict"))
+                .given(paymentService).cancelPayment(any(PaymentRequest.class), eq(OrderStatus.CANCELLING));
+
+        //when, then
+        assertThatThrownBy(() -> paymentRequestKafkaListener.receive(MESSAGE, "key", 0, 0L))
+                .isInstanceOf(PaymentApplicationException.class)
+                .hasCauseInstanceOf(OptimisticLockingFailureException.class);
+    }
+
+    @Test
+    @DisplayName("결제 요청 payload Json 파싱에 실패하면 메시지를 버리지 않고 PaymentApplicationException으로 감싸 던진다")
+    void shouldThrowPaymentApplicationException_whenPayloadJsonParsingFails() throws Exception {
+        //given
+        given(objectMapper.readValue(PAYLOAD, PaymentRequestMessage.class))
+                .willThrow(new JsonProcessingException("invalid json") {});
+
+        //when, then
+        assertThatThrownBy(() -> paymentRequestKafkaListener.receive(MESSAGE, "key", 0, 0L))
+                .isInstanceOf(PaymentApplicationException.class)
+                .hasCauseInstanceOf(JsonProcessingException.class);
+        then(paymentService).shouldHaveNoInteractions();
     }
 
 }

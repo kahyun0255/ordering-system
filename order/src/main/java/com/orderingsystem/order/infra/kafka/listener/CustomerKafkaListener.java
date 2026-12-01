@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.status.OutboxEventOperation;
 import com.orderingsystem.kafka.KafkaConsumer;
 import com.orderingsystem.order.application.CustomerService;
-import com.orderingsystem.order.application.exception.OrderApplicationException;
 import com.orderingsystem.order.infra.kafka.message.CustomerMessage;
 import java.sql.SQLException;
 import java.util.List;
@@ -14,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.listener.BatchListenerFailedException;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
@@ -35,41 +35,48 @@ public class CustomerKafkaListener implements KafkaConsumer<String> {
                         @Header(KafkaHeaders.RECEIVED_PARTITION) List<Integer> partitions,
                         @Header(KafkaHeaders.OFFSET) List<Long> offsets) {
 
-        log.info("{}개의 customer request 메시지를 받았습니다. keys : {}, partitions : {}, offsets : {}",
-                messages.size(), keys.toString(), partitions.toString(), offsets.toString());
-
-        messages.forEach(message -> {
+        for (int index = 0; index < messages.size(); index++) {
             try {
-                String payload = message;
-                if (payload.startsWith("\"") && payload.endsWith("\"")) {
-                    payload = objectMapper.readValue(payload, String.class);
-                }
-                CustomerMessage customerMessage = objectMapper.readValue(payload, CustomerMessage.class);
-
-                if (customerMessage.getType().equals(OutboxEventOperation.INSERT.name())) {
-                    log.info("customer 생성 메시지 수신. customer Id : {}", customerMessage.getId());
-                    customerService.createCustomer(customerMessage.toCustomerApplicationRequest());
-                }else if(customerMessage.getType().equals(OutboxEventOperation.DELETE.name())){
-                    log.info("customer 삭제 메시지 수신. customer Id : {}", customerMessage.getId());
-                    customerService.deleteCustomer(customerMessage.toCustomerApplicationRequest());
-                }
-
-
+                handleCustomerMessage(messages.get(index));
             } catch (JsonProcessingException e) {
-                log.error("CustomerMessage Json 파싱에 실패했습니다. error : {}", e.getMessage());
+                log.error("CustomerMessage Json 파싱에 실패했습니다. offset : {}, error : {}",
+                        offsets.get(index), e.getMessage());
+                throw new BatchListenerFailedException("CustomerMessage Json 파싱 실패", e, index);
             } catch (OptimisticLockingFailureException e) {
-                //NO-OP
-                log.error("Caught optimistic locking exception in CustomerKafkaListener");
+                log.error("customer 메시지 처리 중 낙관적 락 충돌이 발생했습니다. offset : {}", offsets.get(index));
+                throw new BatchListenerFailedException("customer 메시지 처리 중 낙관적 락 충돌", e, index);
             } catch (DataAccessException e) {
-                Throwable root = e.getRootCause();
-                if (root instanceof SQLException sqlEx && "23000".equals(sqlEx.getSQLState())
-                        && sqlEx.getErrorCode() == 1062) {
+                if (isDuplicateKeyViolation(e)) {
                     //NO-OP
-                    log.warn("유니크 제약 위반 발생. Sql Status : {}", sqlEx.getSQLState());
-                } else {
-                    throw new OrderApplicationException("DB 예외 발생", e);
+                    log.warn("유니크 제약 위반 발생. 이미 처리된 메시지로 보고 건너뜁니다. offset : {}", offsets.get(index));
+                    continue;
                 }
+                throw new BatchListenerFailedException("customer 메시지 처리 중 DB 예외 발생", e, index);
+            } catch (RuntimeException e) {
+                throw new BatchListenerFailedException("customer 메시지 처리 실패", e, index);
             }
-        });
+        }
     }
+
+    private void handleCustomerMessage(String message) throws JsonProcessingException {
+        String payload = message;
+        if (payload.startsWith("\"") && payload.endsWith("\"")) {
+            payload = objectMapper.readValue(payload, String.class);
+        }
+        CustomerMessage customerMessage = objectMapper.readValue(payload, CustomerMessage.class);
+
+        if (customerMessage.getType().equals(OutboxEventOperation.INSERT.name())) {
+            log.info("customer 생성 메시지 수신. customer Id : {}", customerMessage.getId());
+            customerService.createCustomer(customerMessage.toCustomerApplicationRequest());
+        } else if (customerMessage.getType().equals(OutboxEventOperation.DELETE.name())) {
+            log.info("customer 삭제 메시지 수신. customer Id : {}", customerMessage.getId());
+            customerService.deleteCustomer(customerMessage.toCustomerApplicationRequest());
+        }
+    }
+
+    private boolean isDuplicateKeyViolation(DataAccessException e) {
+        return e.getRootCause() instanceof SQLException sqlEx && "23000".equals(sqlEx.getSQLState())
+                && sqlEx.getErrorCode() == 1062;
+    }
+
 }

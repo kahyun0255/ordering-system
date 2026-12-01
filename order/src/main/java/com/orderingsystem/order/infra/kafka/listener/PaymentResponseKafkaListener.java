@@ -7,7 +7,6 @@ import com.orderingsystem.common.domain.status.PaymentStatus;
 import com.orderingsystem.kafka.KafkaConsumer;
 import com.orderingsystem.order.application.OrderPaymentSagaCoordinator;
 import com.orderingsystem.order.application.OrderRestaurantApprovalService;
-import com.orderingsystem.order.application.exception.OrderApplicationException;
 import com.orderingsystem.order.infra.kafka.message.PaymentResponseDebeziumMessage;
 import com.orderingsystem.order.infra.kafka.message.PaymentResponseMessage;
 import java.sql.SQLException;
@@ -18,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.listener.BatchListenerFailedException;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
@@ -43,52 +43,63 @@ public class PaymentResponseKafkaListener implements KafkaConsumer<String> {
         log.info("{}개의 payment request 메시지를 받았습니다. keys : {}, partitions : {}, offsets : {}",
                 messages.size(), keys.toString(), partitions.toString(), offsets.toString());
 
-        messages.forEach(message -> {
+        for (int index = 0; index < messages.size(); index++) {
             try {
-                PaymentResponseDebeziumMessage debeziumMessage =
-                        objectMapper.readValue(message, PaymentResponseDebeziumMessage.class);
-
-                if (debeziumMessage.getBefore() == null &&
-                        debeziumMessage.getOp().equals(DebeziumOp.CREATE.getValue())) {
-
-                    PaymentResponseMessage paymentResponseMessage = objectMapper.readValue(
-                            debeziumMessage.getAfter().getPayload(), PaymentResponseMessage.class);
-
-                    log.info("결제 응답 수신. Order Id : {}, PaymentStatus: {}", paymentResponseMessage.getOrderId(),
-                            paymentResponseMessage.getPaymentStatus());
-
-                    if (PaymentStatus.COMPLETED.name().equals(paymentResponseMessage.getPaymentStatus())) {
-                        log.info("결제 완료. order Id : {}", paymentResponseMessage.getOrderId());
-                        orderPaymentSagaCoordinator.process(paymentResponseMessage.toPaymentResponse(
-                                UUID.fromString(debeziumMessage.getAfter().getId())));
-                    } else if (PaymentStatus.CANCELLED.name().equals(paymentResponseMessage.getPaymentStatus())) {
-                        log.info("결제 취소. order Id : {}", paymentResponseMessage.getOrderId());
-                        orderPaymentSagaCoordinator.rollback(paymentResponseMessage.toPaymentResponse(
-                                UUID.fromString(debeziumMessage.getAfter().getId())));
-                    } else if (PaymentStatus.FAILED.name().equals(paymentResponseMessage.getPaymentStatus())) {
-                        log.info("결제 실패. order Id : {}", paymentResponseMessage.getOrderId());
-                        orderPaymentSagaCoordinator.rollback(paymentResponseMessage.toPaymentResponse(
-                                UUID.fromString(debeziumMessage.getAfter().getId())));
-                    } else if (PaymentStatus.REFUNDED.name().equals(paymentResponseMessage.getPaymentStatus())) {
-                        orderRestaurantApprovalService.reject(paymentResponseMessage.toPaymentResponse(
-                                UUID.fromString(debeziumMessage.getAfter().getId())));
-                    }
-                }
+                handlePaymentResponse(messages.get(index));
             } catch (JsonProcessingException e) {
-                log.error("PaymentRequestMessage Json 파싱에 실패했습니다. error: {}", e.toString());
+                log.error("PaymentResponseMessage Json 파싱에 실패했습니다. offset : {}, error : {}",
+                        offsets.get(index), e.toString());
+                throw new BatchListenerFailedException("PaymentResponseMessage Json 파싱 실패", e, index);
             } catch (OptimisticLockingFailureException e) {
-                //NO-OP
-                log.error("Caught optimistic locking exception in PaymentResponseKafkaListener");
+                log.error("결제 응답 처리 중 낙관적 락 재시도를 모두 소진했습니다. offset : {}", offsets.get(index));
+                throw new BatchListenerFailedException("결제 응답 처리 중 낙관적 락 충돌", e, index);
             } catch (DataAccessException e) {
-                Throwable root = e.getRootCause();
-                if (root instanceof SQLException sqlEx && "23000".equals(sqlEx.getSQLState())
-                        && sqlEx.getErrorCode() == 1062) {
+                if (isDuplicateKeyViolation(e)) {
                     //NO-OP
-                    log.warn("유니크 제약 위반 발생. Sql Status : {}", sqlEx.getSQLState());
-                } else {
-                    throw new OrderApplicationException("DB 예외 발생", e);
+                    log.warn("유니크 제약 위반 발생. 이미 처리된 메시지로 보고 건너뜁니다. offset : {}", offsets.get(index));
+                    continue;
                 }
+                throw new BatchListenerFailedException("결제 응답 처리 중 DB 예외 발생", e, index);
+            } catch (RuntimeException e) {
+                throw new BatchListenerFailedException("결제 응답 처리 실패", e, index);
             }
-        });
+        }
+    }
+
+    private void handlePaymentResponse(String message) throws JsonProcessingException {
+        PaymentResponseDebeziumMessage debeziumMessage =
+                objectMapper.readValue(message, PaymentResponseDebeziumMessage.class);
+
+        if (debeziumMessage.getBefore() == null &&
+                debeziumMessage.getOp().equals(DebeziumOp.CREATE.getValue())) {
+
+            PaymentResponseMessage paymentResponseMessage = objectMapper.readValue(
+                    debeziumMessage.getAfter().getPayload(), PaymentResponseMessage.class);
+
+            log.info("결제 응답 수신. Order Id : {}, PaymentStatus: {}", paymentResponseMessage.getOrderId(),
+                    paymentResponseMessage.getPaymentStatus());
+
+            if (PaymentStatus.COMPLETED.name().equals(paymentResponseMessage.getPaymentStatus())) {
+                log.info("결제 완료. order Id : {}", paymentResponseMessage.getOrderId());
+                orderPaymentSagaCoordinator.process(paymentResponseMessage.toPaymentResponse(
+                        UUID.fromString(debeziumMessage.getAfter().getId())));
+            } else if (PaymentStatus.CANCELLED.name().equals(paymentResponseMessage.getPaymentStatus())) {
+                log.info("결제 취소. order Id : {}", paymentResponseMessage.getOrderId());
+                orderPaymentSagaCoordinator.rollback(paymentResponseMessage.toPaymentResponse(
+                        UUID.fromString(debeziumMessage.getAfter().getId())));
+            } else if (PaymentStatus.FAILED.name().equals(paymentResponseMessage.getPaymentStatus())) {
+                log.info("결제 실패. order Id : {}", paymentResponseMessage.getOrderId());
+                orderPaymentSagaCoordinator.rollback(paymentResponseMessage.toPaymentResponse(
+                        UUID.fromString(debeziumMessage.getAfter().getId())));
+            } else if (PaymentStatus.REFUNDED.name().equals(paymentResponseMessage.getPaymentStatus())) {
+                orderRestaurantApprovalService.reject(paymentResponseMessage.toPaymentResponse(
+                        UUID.fromString(debeziumMessage.getAfter().getId())));
+            }
+        }
+    }
+
+    private boolean isDuplicateKeyViolation(DataAccessException e) {
+        return e.getRootCause() instanceof SQLException sqlEx && "23000".equals(sqlEx.getSQLState())
+                && sqlEx.getErrorCode() == 1062;
     }
 }
