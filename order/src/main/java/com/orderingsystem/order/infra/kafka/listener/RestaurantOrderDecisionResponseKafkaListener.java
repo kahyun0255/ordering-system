@@ -63,7 +63,7 @@ public class RestaurantOrderDecisionResponseKafkaListener implements KafkaConsum
 
         if (restaurantResponseDebeziumMessage.getBefore() == null &&
                 restaurantResponseDebeziumMessage.getOp().equals(DebeziumOp.CREATE.getValue())) {
-            RestaurantOrderDecisionMessage responseMessage = getRestaurantApprovalResponseMessage(
+            RestaurantOrderDecisionMessage responseMessage = toRestaurantOrderDecisionMessage(
                     restaurantResponseDebeziumMessage);
 
             if (OrderApprovalStatus.ACCEPTED.name().equals(responseMessage.getOrderApprovalStatus().name())) {
@@ -90,7 +90,7 @@ public class RestaurantOrderDecisionResponseKafkaListener implements KafkaConsum
         }
     }
 
-    private RestaurantOrderDecisionMessage getRestaurantApprovalResponseMessage(
+    private RestaurantOrderDecisionMessage toRestaurantOrderDecisionMessage(
             RestaurantResponseDebeziumMessage restaurantResponseDebeziumMessage) throws JsonProcessingException {
         RestaurantOrderDecisionMessage restaurantOrderDecisionMessage =
                 objectMapper.readValue(restaurantResponseDebeziumMessage.getAfter().getPayload(),
