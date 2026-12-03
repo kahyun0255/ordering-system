@@ -157,13 +157,14 @@ public class RestaurantStockIntegrationTest {
         assertThat(after.getQuantity()).isEqualTo(6);
     }
 
-    @DisplayName("재고 예약이 없을 때 confirm()을 호출하면 아무 일도 일어나지 않는다.")
+    @DisplayName("재고 예약이 없을 때 confirm을 호출하면 예외가 발생하고 DB 재고는 그래로다.")
     @Test
-    void confirmWithoutHistory() {
-        //when
-        inventoryFacade.confirm(sagaId, orderId);
+    void shouldThrowException_whenConfirmingWithoutReservation() {
+        //when, then
+        assertThatThrownBy(()->inventoryFacade.confirm(sagaId,orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("확정할 재고 예약 내역이 존재하지 않습니다.");
 
-        //then
         Product after = productRepository.findById(productId).orElseThrow();
         assertThat(after.getQuantity()).isEqualTo(10);
     }

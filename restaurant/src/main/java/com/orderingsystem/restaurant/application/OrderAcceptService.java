@@ -22,6 +22,7 @@ import com.orderingsystem.restaurant.domain.service.RestaurantValidateOrderServi
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +43,7 @@ public class OrderAcceptService {
     private final OrderApprovalRepository orderApprovalRepository;
     private final OrderOutboxHelper orderOutboxHelper;
     private final RestaurantDataMapper restaurantDataMapper;
+    private final StockCachePort stockCachePort;
 
     @Transactional
     public void accept(ApprovalRequest approvalRequest) {
@@ -63,6 +65,13 @@ public class OrderAcceptService {
         Restaurant restaurant = findRestaurant(approvalRequest.getRestaurantId());
         RestaurantInfo restaurantInfo = findRestaurantVO(restaurant.getRestaurantId(), approvalRequest);
 
+        if (!hasStockReservation(approvalRequest)) {
+            // 예약 TTL이 결제, 쿠폰 처리 시간보다 짧다는 신호라 자주 나오면 TTL을 봐야하기 때문에 warn으로 주석을 남김
+            log.warn("재고 예약이 만료되어 주문 접수를 거절합니다. OrderId : [{}], SagaId : [{}]",
+                    approvalRequest.getOrderId(), approvalRequest.getSagaId());
+            failureMessage.add("재고 예약이 만료되었습니다.");
+        }
+
         OrderAcceptEvent orderAcceptEvent = restaurantValidateOrderService.validateOrder(restaurantInfo,
                 failureMessage, approvalRequest.getSagaId());
 
@@ -80,11 +89,23 @@ public class OrderAcceptService {
         Optional<Restaurant> restaurant = restaurantRepository.findById(restaurantId);
 
         if (restaurant.isEmpty()) {
+            // 주문 생성할 때 레스토랑을 이미 검증했으므로 여기서 레스토랑이 없으면 데이터 불일치
+            // 예외가 나면 재시도 후 DTL로 가서 사가가 멈추므로 직접 확인해야 하기 때문에 error로 주석을 남김
             log.error("레스토랑을 찾을 수 없습니다. Restaurant Id : {}", restaurantId);
             throw new RestaurantNotFoundException("레스토랑을 찾을 수 없습니다.");
         }
 
         return restaurant.get();
+    }
+
+    private boolean hasStockReservation(ApprovalRequest approvalRequest) {
+        Map<Object, Object> confirmed = stockCachePort.getConfirmed(approvalRequest.getOrderId());
+        if (confirmed != null && !confirmed.isEmpty()) {
+            return true;
+        }
+
+        Map<Object, Object> history = stockCachePort.getHistory(approvalRequest.getSagaId());
+        return history != null && !history.isEmpty();
     }
 
     private RestaurantInfo findRestaurantVO(UUID restaurantId, ApprovalRequest approvalRequest) {
@@ -111,7 +132,7 @@ public class OrderAcceptService {
                 restaurantRepository.findRestaurantInfo(restaurantId, restaurantProductIds);
 
         if (restaurantInfos.isEmpty()) {
-            log.error("레스토랑을 찾을 수 없습니다. Restaurant Id : {}", restaurant.getRestaurantId());
+            log.info("레스토랑을 찾을 수 없습니다. Restaurant Id : {}", restaurant.getRestaurantId());
             throw new RestaurantNotFoundException("레스토랑을 찾을 수 없습니다. Restaurant Id : " + restaurant.getRestaurantId());
         }
 

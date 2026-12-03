@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -131,6 +132,21 @@ class InventoryReconcileSchedulerTest {
         verify(stringRedisTemplate, never()).executePipelined(any(RedisCallback.class));
         verify(stringRedisTemplate, never()).execute(any(DefaultRedisScript.class), anyList(), any(), any());
         verify(stringRedisTemplate, never()).execute(any(DefaultRedisScript.class), anyList(), any());
+    }
+
+    @DisplayName("락 획득 결과가 null이면 락을 얻지 못한 것으로 보고 작업을 즉시 종료한다.")
+    @Test
+    void shouldExitEarly_whenLockResultIsNull() {
+        //given
+        given(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).willReturn(null);
+
+        //when
+        inventoryReconcileScheduler.reconcileAll();
+
+        //then
+        then(productRepository).shouldHaveNoInteractions();
+        then(stringRedisTemplate).should(never()).executePipelined(any(RedisCallback.class));
+        then(stringRedisTemplate).should(never()).execute(any(DefaultRedisScript.class), anyList(), any());
     }
 
 }

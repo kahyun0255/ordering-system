@@ -49,12 +49,14 @@ public class RedisStockRepository implements StockCachePort {
     private String reserveLua;
     private String confirmLua;
     private String cancelReservationLua;
+    private String restoreConfirmedLua;
 
     @PostConstruct
     public void init() throws IOException {
         reserveLua = loadScript("lua/reserve.lua");
         confirmLua = loadScript("lua/confirm.lua");
         cancelReservationLua = loadScript("lua/cancelReservation.lua");
+        restoreConfirmedLua = loadScript("lua/restoreConfirmed.lua");
     }
 
     private String loadScript(String path) throws IOException {
@@ -141,12 +143,14 @@ public class RedisStockRepository implements StockCachePort {
 
         keys.add(historyKey(sagaId));
         keys.add(reservationExpiryKey);
+        keys.add(confirmedKey(orderId));
         args.add(sagaId.toString());
 
         history.forEach((productId, quantityStr) -> {
             UUID pid = UUID.fromString(productId.toString());
             keys.add(stockKey(pid));
             keys.add(reserveKey(pid));
+            args.add(pid.toString());
             args.add(quantityStr.toString());
         });
 
@@ -155,14 +159,15 @@ public class RedisStockRepository implements StockCachePort {
         if (result == null || result == -1) {
             throw new IllegalStateException("재고 데이터가 존재하지 않습니다. " + history.keySet());
         }
+        if (result == -2) {
+            throw new IllegalStateException("Redis 재고가 확정할 수량보다 적습니다. " + history.keySet());
+        }
         if (result == 0) {
             log.warn("이미 확정되었거나 해제된 재고 예약입니다. SagaId : [{}]", sagaId);
             return false;
         }
 
-        redisTemplate.opsForHash().putAll(confirmedKey(orderId), history);
-
-        log.info("{} 주문 예약 확정 완료. Redis 실제 재고 차감 및 예약 해제", sagaId);
+        log.info("{} 주문 예약 확정 완료. Redis 실제 재고 차감, 예약 해제, 확정 내역 기록", sagaId);
         return true;
     }
 
@@ -220,12 +225,25 @@ public class RedisStockRepository implements StockCachePort {
             return;
         }
 
-        confirmed.forEach((pid, qty) -> {
-            UUID productId = UUID.fromString(pid.toString());
-            redisTemplate.opsForValue().increment(stockKey(productId), Long.parseLong(qty.toString()));
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setScriptText(restoreConfirmedLua);
+        script.setResultType(Long.class);
+
+        List<String> keys = new ArrayList<>();
+        List<String> args = new ArrayList<>();
+
+        keys.add(confirmedKey(orderId));
+        confirmed.forEach((pId, quantityStr) -> {
+            keys.add(stockKey(UUID.fromString(pId.toString())));
+            args.add(quantityStr.toString());
         });
 
-        redisTemplate.delete(confirmedKey(orderId));
+        Long result = redisTemplate.execute(script, keys, args.toArray());
+
+        if (result == null || result == 0) {
+            log.info("이미 복구된 주문입니다. Redis 재고를 다시 복구하지 않습니다. OrderId : [{}]", orderId);
+            return;
+        }
 
         log.info("[{}] 주문 거절/취소에 따른 재고 복구 완료.", orderId);
     }

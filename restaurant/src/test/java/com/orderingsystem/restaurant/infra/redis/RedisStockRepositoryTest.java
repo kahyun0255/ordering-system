@@ -623,4 +623,54 @@ class RedisStockRepositoryTest {
         assertThat(expired).isEmpty();
     }
 
+    @DisplayName("확정 내역이 있으면 재고를 복구하고 확정 내역을 삭제한다.")
+    @Test
+    void shouldRestoreStockAndDeleteConfirmed_whenConfirmedExists() {
+        //given
+        redisTemplate.opsForValue().set(stockKey + productId, "7");
+        redisTemplate.opsForHash().put(confirmedKey + orderId, productId.toString(), "3");
+        Map<Object, Object> confirmed = redisStockRepository.getConfirmed(orderId);
+
+        //when
+        redisStockRepository.restoreConfirmed(confirmed, orderId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("10");
+        assertThat(redisTemplate.hasKey(confirmedKey + orderId)).isFalse();
+    }
+
+    @DisplayName("같은 주문의 재고 복구가 두 번 호출되어도 재고는 한 번만 복구된다.")
+    @Test
+    void shouldRestoreStockOnlyOnce_whenRestoreConfirmedIsCalledTwice() {
+        //given
+        redisTemplate.opsForValue().set(stockKey + productId, "7");
+        redisTemplate.opsForHash().put(confirmedKey + orderId, productId.toString(), "3");
+        Map<Object, Object> confirmed = redisStockRepository.getConfirmed(orderId);
+
+        //when
+        redisStockRepository.restoreConfirmed(confirmed, orderId);
+        redisStockRepository.restoreConfirmed(confirmed, orderId);
+
+        //then
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("10");
+    }
+
+    @DisplayName("Redis 재고가 확정할 수량보다 적으면 예외가 발생하고 재고와 예약 내역은 그대로 남는다.")
+    @Test
+    void shouldThrowException_whenRedisStockIsLessThanConfirmQuantity() {
+        //given
+        redisTemplate.opsForValue().set(stockKey + productId, "2");
+        redisTemplate.opsForValue().set(reserveKey + productId, "3");
+        redisTemplate.opsForHash().put(historyKey + sagaId, productId.toString(), "3");
+        Map<Object, Object> history = redisStockRepository.getHistory(sagaId);
+
+        //when, then
+        assertThatThrownBy(() -> redisStockRepository.confirm(history, sagaId, orderId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("Redis 재고가 확정할 수량보다 적습니다.");
+        assertThat(redisTemplate.opsForValue().get(stockKey + productId)).isEqualTo("2");
+        assertThat(redisTemplate.hasKey(historyKey + sagaId)).isTrue();
+        assertThat(redisTemplate.hasKey(confirmedKey + orderId)).isFalse();
+    }
+
 }
