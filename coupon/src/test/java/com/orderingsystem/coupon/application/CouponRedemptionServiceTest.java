@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -274,6 +275,8 @@ class CouponRedemptionServiceTest {
         );
 
         verify(orderOutboxHelper, times(1)).saveOrderOutboxMessage(any(), any(), any());
+
+        then(issuedCouponRepository).should(never()).redeemCancelCoupons(any(), any(), any());
     }
 
     @DisplayName("쿠폰이 한 개일 경우, 주문 ID로 사용한 쿠폰을 조회해 쿠폰을 취소할 수 있다.")
@@ -345,6 +348,50 @@ class CouponRedemptionServiceTest {
         verify(issuedCouponRepository, times(1)).findAllByOrderId(orderId);
         verify(issuedCouponRepository, times(1)).redeemCancelCoupons(eq(IssuedCouponStatus.ISSUED),
                 eq(orderId), eq(IssuedCouponStatus.USED));
+    }
+
+    @DisplayName("여러 쿠폰 중 일부만 사용 처리되면 사용 처리된 쿠폰을 되돌리고 updatedCount 0으로 실패 응답을 저장한다.")
+    @Test
+    void shouldRestoreRedeemedCouponsAndSaveFailure_whenOnlySomeCouponsAreRedeemed() {
+        // given
+        UUID userId = UUID.randomUUID();
+
+        CouponRequest couponRequest = CouponRequest.builder()
+                .id(UUID.randomUUID())
+                .orderId(UUID.randomUUID())
+                .userId(userId)
+                .sagaId(UUID.randomUUID())
+                .issuedCouponIds(List.of(10L, 20L))
+                .createdAt(Instant.now())
+                .failureMessages(null)
+                .action(CouponActions.USE)
+                .build();
+
+        IssuedCoupon issuedCoupon1 = mock(IssuedCoupon.class);
+        IssuedCoupon issuedCoupon2 = mock(IssuedCoupon.class);
+        given(issuedCoupon1.getUserId()).willReturn(userId);
+        given(issuedCoupon1.getDisplayStatus()).willReturn(IssuedCouponStatus.ISSUED);
+        given(issuedCoupon2.getUserId()).willReturn(userId);
+        given(issuedCoupon2.getDisplayStatus()).willReturn(IssuedCouponStatus.ISSUED);
+
+        given(issuedCouponRepository.findAllById(couponRequest.getIssuedCouponIds()))
+                .willReturn(List.of(issuedCoupon1, issuedCoupon2));
+        given(issuedCouponRepository.redeemCoupons(any(), any(), any(), any(), any())).willReturn(1);
+        given(issuedCouponRepository.redeemCancelCoupons(IssuedCouponStatus.ISSUED, couponRequest.getOrderId(),
+                IssuedCouponStatus.USED)).willReturn(1);
+
+        // when
+        couponRedemptionService.redeem(couponRequest);
+
+        // then
+        then(issuedCouponRepository).should().redeemCancelCoupons(IssuedCouponStatus.ISSUED,
+                couponRequest.getOrderId(), IssuedCouponStatus.USED);
+        then(couponDataMapper).should().redeemCouponToCouponOrderEventPayload(
+                any(),
+                eq(0),
+                argThat(list -> list.contains("쿠폰 사용 중 오류 발생."))
+        );
+        then(orderOutboxHelper).should().saveOrderOutboxMessage(any(), any(), any());
     }
 
 }
