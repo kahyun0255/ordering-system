@@ -58,6 +58,12 @@ public class Product extends BaseEntity {
     }
 
     public void decreaseStock(int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("차감할 재고 수량은 0보다 커야합니다.");
+        }
+        if (this.quantity < quantity) {
+            throw new IllegalStateException("상품 재고가 부족합니다.");
+        }
         this.quantity -= quantity;
     }
 
