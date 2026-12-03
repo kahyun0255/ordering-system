@@ -58,8 +58,8 @@ public class InventoryReconcileScheduler {
         }
 
         Boolean acquired = redisTemplate.opsForValue().setIfAbsent(RECONCILE_LOCK_KEY, INSTANCE_ID, LOCK_TTL);
-        if (Boolean.FALSE.equals(acquired)) {
-            log.info("다른 인스턴스가 inventory 동기화 작업을 실행 중이므로 동기화 실행 중지.");
+        if (!Boolean.TRUE.equals(acquired)) {
+            log.info("inventory 동기화 락을 얻지 못해 동기화 실행 중지. 락 획득 결과 : {}", acquired);
             return;
         }
 
