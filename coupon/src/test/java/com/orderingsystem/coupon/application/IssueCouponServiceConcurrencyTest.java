@@ -2,12 +2,13 @@ package com.orderingsystem.coupon.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doNothing;
+import static org.mockito.BDDMockito.given;
 
 import com.orderingsystem.coupon.application.port.out.CouponIssueMessagePublisher;
 import com.orderingsystem.coupon.infra.redis.RedisCouponRepository;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -47,7 +48,7 @@ public class IssueCouponServiceConcurrencyTest {
 
         redisCouponRepository.enableCoupon(couponId, issueLimit, LocalDateTime.now().plusDays(1));
 
-        doNothing().when(couponIssueMessagePublisher).publish(any());
+        given(couponIssueMessagePublisher.publish(any())).willReturn(CompletableFuture.completedFuture(null));
 
         ExecutorService executorService = Executors.newFixedThreadPool(32);
         CountDownLatch startLatch = new CountDownLatch(1);
@@ -98,7 +99,7 @@ public class IssueCouponServiceConcurrencyTest {
 
         redisCouponRepository.enableCoupon(couponId, issueLimit, LocalDateTime.now().plusDays(1L));
 
-        doNothing().when(couponIssueMessagePublisher).publish(any());
+        given(couponIssueMessagePublisher.publish(any())).willReturn(CompletableFuture.completedFuture(null));
 
         ExecutorService executorService = Executors.newFixedThreadPool(threadCount);
         CountDownLatch startLatch = new CountDownLatch(1);

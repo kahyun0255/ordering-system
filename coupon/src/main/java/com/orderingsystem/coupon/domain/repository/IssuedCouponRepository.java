@@ -28,4 +28,7 @@ public interface IssuedCouponRepository extends JpaRepository<IssuedCoupon, Long
     int redeemCancelCoupons(IssuedCouponStatus updateStatus, UUID orderId, IssuedCouponStatus used);
 
     List<IssuedCoupon> findAllByOrderId(UUID orderId);
+
+    List<IssuedCoupon> findAllByCouponIdInAndUserIdIn(Collection<UUID> couponIds, Collection<UUID> userIds);
+
 }
