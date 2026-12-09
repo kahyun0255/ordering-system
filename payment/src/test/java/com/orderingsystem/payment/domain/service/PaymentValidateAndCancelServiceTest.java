@@ -64,8 +64,8 @@ class PaymentValidateAndCancelServiceTest {
     }
 
     @Test
-    @DisplayName("결제 금액이 0 이하이면 결제 상태가 FAILED가 되고 CREDIT 이력이 추가되지 않는다")
-    void shouldFailPaymentAndNotAddCreditHistory_whenPriceIsNotPositive() {
+    @DisplayName("결제 금액이 0보다 작으면 결제 상태가 FAILED가 되고 CREDIT 이력이 추가되지 않는다")
+    void shouldFailPaymentAndNotAddCreditHistory_whenPriceIsNegative() {
         //given
         Payment payment = completedPaymentOf(new BigDecimal("-25.00"));
         List<CreditHistory> creditHistories = new ArrayList<>();
@@ -79,7 +79,28 @@ class PaymentValidateAndCancelServiceTest {
         assertThat(paymentEvent).isInstanceOf(PaymentFailedEvent.class);
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
         assertThat(creditHistories).isEmpty();
-        assertThat(failureMessages).containsExactly("총 가격은 0보다 커야합니다.");
+        assertThat(failureMessages).containsExactly("총 가격은 0 이상이어야 합니다.");
+    }
+
+    @Test
+    @DisplayName("결제 금액이 0원이면 결제가 취소되고 0원 CREDIT 이력이 추가된다")
+    void shouldCancelPaymentAndAddZeroCreditHistory_whenPriceIsZero() {
+        //given
+        Payment payment = completedPaymentOf(new BigDecimal("0.00"));
+        List<CreditHistory> creditHistories = new ArrayList<>();
+        List<String> failureMessages = new ArrayList<>();
+
+        //when
+        PaymentEvent paymentEvent = paymentValidateAndCancelService.validateAndCancel(payment, creditHistories,
+                failureMessages);
+
+        //then
+        assertThat(paymentEvent).isInstanceOf(PaymentCancelledEvent.class);
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CANCELLED);
+        assertThat(failureMessages).isEmpty();
+        assertThat(creditHistories).hasSize(1);
+        assertThat(creditHistories.get(0).getType()).isEqualTo(TransactionType.CREDIT);
+        assertThat(creditHistories.get(0).getAmount()).isEqualTo(new Money(new BigDecimal("0.00")));
     }
 
     private Payment completedPaymentOf(BigDecimal price) {
