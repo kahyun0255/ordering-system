@@ -472,4 +472,40 @@ class RestaurantInfoTest {
         assertThat(failureMessages).isEqualTo(List.of("레스토랑이 주문을 받을 수 없는 상태입니다. Order Id : " + orderId));
     }
 
+    @DisplayName("주문을 접수하면 접수 정보에 sagaId를 저장한다.")
+    @Test
+    void shouldStoreSagaIdInOrderApproval_whenOrderIsAccepted() {
+        //given
+        UUID orderId = UUID.randomUUID();
+        RestaurantInfo restaurantInfo = RestaurantInfo.builder()
+                .restaurantId(UUID.randomUUID())
+                .orderDetail(OrderDetail.builder().orderId(orderId).build())
+                .build();
+
+        //when
+        restaurantInfo.acceptOrder(new ArrayList<>(), sagaId);
+
+        //then
+        assertThat(restaurantInfo.getOrderApproval().getSagaId()).isEqualTo(sagaId);
+        assertThat(restaurantInfo.getOrderApproval().getStatus()).isEqualTo(OrderApprovalStatus.ACCEPTED);
+    }
+
+    @DisplayName("주문 접수를 거절해도 접수 정보에 sagaId를 저장한다.")
+    @Test
+    void shouldStoreSagaIdInOrderApproval_whenOrderIsDeclined() {
+        //given
+        UUID orderId = UUID.randomUUID();
+        RestaurantInfo restaurantInfo = RestaurantInfo.builder()
+                .restaurantId(UUID.randomUUID())
+                .orderDetail(OrderDetail.builder().orderId(orderId).build())
+                .build();
+
+        //when
+        restaurantInfo.declineOrder(new ArrayList<>(), sagaId);
+
+        //then
+        assertThat(restaurantInfo.getOrderApproval().getSagaId()).isEqualTo(sagaId);
+        assertThat(restaurantInfo.getOrderApproval().getStatus()).isEqualTo(OrderApprovalStatus.DECLINED);
+    }
+
 }
