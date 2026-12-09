@@ -1,6 +1,8 @@
 package com.orderingsystem.coupon.presentation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -12,6 +14,7 @@ import com.orderingsystem.common.util.RedisTransaction;
 import com.orderingsystem.coupon.application.port.out.CouponIssueMessagePublisher;
 import com.orderingsystem.coupon.domain.event.CouponIssuedEvent;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -75,6 +78,8 @@ class CouponControllerIssueTest extends ControllerTestSupport {
         //given
         redisTemplate.opsForValue().set(stockKey(couponId), "2000");
         String token = buildToken(userId);
+
+        given(couponIssueMessagePublisher.publish(any())).willReturn(CompletableFuture.completedFuture(null));
 
         //when
         mockMvc.perform(

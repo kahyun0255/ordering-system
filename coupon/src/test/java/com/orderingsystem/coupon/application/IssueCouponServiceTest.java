@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -24,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -61,6 +63,8 @@ class IssueCouponServiceTest {
         given(couponCachePort.exists(couponId)).willReturn(true);
         given(couponCachePort.addIssuedUser(couponId, userId)).willReturn(true);
         given(couponCachePort.decreaseStock(couponId)).willReturn(100L);
+        given(couponIssueMessagePublisher.publish(any(CouponIssuedEvent.class)))
+                .willReturn(CompletableFuture.completedFuture(null));
 
         //when
         issueCouponService.requestCouponIssuance(couponId, userId, now);
@@ -187,6 +191,57 @@ class IssueCouponServiceTest {
         verify(couponCachePort).removeIssuedUser(couponId, userId);
     }
 
+    @DisplayName("Kafka 전송이 비동기로 실패하면 Redis 재고와 발급 유저를 되돌린다.")
+    @Test
+    void shouldRollbackStockAndIssuedUser_whenPublishFailsAsynchronously() {
+        //given
+        UUID couponId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now();
+
+        given(couponCachePort.exists(couponId)).willReturn(true);
+        given(couponCachePort.addIssuedUser(couponId, userId)).willReturn(true);
+        given(couponCachePort.decreaseStock(couponId)).willReturn(10L);
+
+        CompletableFuture<Void> sendFuture = new CompletableFuture<>();
+        given(couponIssueMessagePublisher.publish(any(CouponIssuedEvent.class))).willReturn(sendFuture);
+
+        issueCouponService.requestCouponIssuance(couponId, userId, now);
+        then(couponCachePort).should(never()).increaseStock(any());
+
+        //when
+        sendFuture.completeExceptionally(new RuntimeException("broker down"));
+
+        //then
+        then(couponCachePort).should().increaseStock(couponId);
+        then(couponCachePort).should().removeIssuedUser(couponId, userId);
+    }
+
+    @DisplayName("Kafka 전송이 성공하면 Redis 재고와 발급 유저를 되돌리지 않는다.")
+    @Test
+    void shouldNotRollback_whenPublishSucceedsAsynchronously() {
+        // given
+        UUID couponId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now();
+
+        given(couponCachePort.exists(couponId)).willReturn(true);
+        given(couponCachePort.addIssuedUser(couponId, userId)).willReturn(true);
+        given(couponCachePort.decreaseStock(couponId)).willReturn(10L);
+
+        CompletableFuture<Void> sendFuture = new CompletableFuture<>();
+        given(couponIssueMessagePublisher.publish(any(CouponIssuedEvent.class))).willReturn(sendFuture);
+
+        issueCouponService.requestCouponIssuance(couponId, userId, now);
+
+        //when
+        sendFuture.complete(null);
+
+        //then
+        then(couponCachePort).should(never()).increaseStock(couponId);
+        then(couponCachePort).should(never()).removeIssuedUser(couponId, userId);
+    }
+
     @DisplayName("쿠폰 저장 중 요청이 비어있으면 아무 것도 하지 않는다.")
     @Test
     void shouldDoNothing_whenIssuedCouponRequestIsEmpty() {
@@ -260,6 +315,91 @@ class IssueCouponServiceTest {
 
         verify(couponRepository).increaseIssuedCount(couponId1, 2L);
         verify(couponRepository).increaseIssuedCount(couponId2, 1L);
+    }
+
+    @DisplayName("이미 발급된 (유저, 쿠폰) 요청은 저장하지 않고 발급 수량에도 더하지 않는다.")
+    @Test
+    void shouldSkipAndNotIncreaseIssuedCount_whenCouponAlreadyIssuedToUser() {
+        // given
+        UUID couponId = UUID.randomUUID();
+        UUID issuedUserId = UUID.randomUUID();
+        UUID newUserId = UUID.randomUUID();
+        LocalDateTime issuedAt = LocalDateTime.of(2025, 1, 1, 12, 0, 0);
+
+        given(couponRepository.findAllByCouponIdIn(any()))
+                .willReturn(List.of(Coupon.builder().couponId(couponId).validDays(30).build()));
+        given(issuedCouponRepository.findAllByCouponIdInAndUserIdIn(any(), any()))
+                .willReturn(List.of(IssuedCoupon.create(issuedUserId, couponId, issuedAt, null)));
+
+        List<CouponIssueApplicationRequest> requests = List.of(
+                issueRequestOf(couponId, issuedUserId, issuedAt),
+                issueRequestOf(couponId, newUserId, issuedAt)
+        );
+        ArgumentCaptor<List<IssuedCoupon>> saveCap = ArgumentCaptor.forClass(List.class);
+
+        // when
+        issueCouponService.saveIssuedCoupon(requests);
+
+        // then
+        then(issuedCouponRepository).should().saveAll(saveCap.capture());
+        assertThat(saveCap.getValue()).hasSize(1);
+        assertThat(saveCap.getValue().get(0).getUserId()).isEqualTo(newUserId);
+        then(couponRepository).should().increaseIssuedCount(couponId, 1L);
+    }
+
+    @DisplayName("같은 배치에 같은 (유저, 쿠폰) 요청이 여러 번 있으면 한 번만 저장하고 발급 수량도 1만 더한다.")
+    @Test
+    void shouldSaveOnlyOnce_whenSameUserAndCouponAreDuplicatedInBatch() {
+        // given
+        UUID couponId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        LocalDateTime issuedAt = LocalDateTime.of(2025, 1, 1, 12, 0, 0);
+
+        given(couponRepository.findAllByCouponIdIn(any()))
+                .willReturn(List.of(Coupon.builder().couponId(couponId).build()));
+
+        List<CouponIssueApplicationRequest> requests = List.of(
+                issueRequestOf(couponId, userId, issuedAt),
+                issueRequestOf(couponId, userId, issuedAt)
+        );
+        ArgumentCaptor<List<IssuedCoupon>> saveCap = ArgumentCaptor.forClass(List.class);
+
+        // when
+        issueCouponService.saveIssuedCoupon(requests);
+
+        // then
+        then(issuedCouponRepository).should().saveAll(saveCap.capture());
+        assertThat(saveCap.getValue()).hasSize(1);
+        then(couponRepository).should().increaseIssuedCount(couponId, 1L);
+    }
+
+    @DisplayName("모든 요청이 이미 발급된 쿠폰이면 저장하지 않고 발급 수량도 바꾸지 않는다.")
+    @Test
+    void shouldNotSaveOrIncreaseIssuedCount_whenAllRequestsAreAlreadyIssued() {
+        // given
+        UUID couponId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        LocalDateTime issuedAt = LocalDateTime.of(2025, 1, 1, 12, 0, 0);
+
+        given(couponRepository.findAllByCouponIdIn(any()))
+                .willReturn(List.of(Coupon.builder().couponId(couponId).build()));
+        given(issuedCouponRepository.findAllByCouponIdInAndUserIdIn(any(), any()))
+                .willReturn(List.of(IssuedCoupon.create(userId, couponId, issuedAt, null)));
+
+        // when
+        issueCouponService.saveIssuedCoupon(List.of(issueRequestOf(couponId, userId, issuedAt)));
+
+        // then
+        then(issuedCouponRepository).should(never()).saveAll(any());
+        then(couponRepository).should(never()).increaseIssuedCount(any(), any());
+    }
+
+    private CouponIssueApplicationRequest issueRequestOf(UUID couponId, UUID userId, LocalDateTime issuedAt) {
+        return CouponIssueApplicationRequest.builder()
+                .couponId(couponId)
+                .userId(userId)
+                .issuedAt(issuedAt)
+                .build();
     }
 
 }

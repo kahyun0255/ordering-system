@@ -198,9 +198,9 @@ class PaymentServiceCompleteTest {
                 List.of("Credit History 이력 총합이 현재 크레딧과 일치하지 않습니다."));
     }
 
-    @DisplayName("결제를 요청한 금액이 0이면 결제에 실패한다.")
+    @DisplayName("쿠폰 할인으로 결제 요청 금액이 0원이면 결제에 성공하고 크레딧 잔액은 그대로다.")
     @Test
-    void failToCompletePayment_whenRequestedAmountIsZero() throws JsonProcessingException {
+    void shouldCompletePayment_whenRequestedAmountIsZero() throws JsonProcessingException {
         //given
         PaymentRequest paymentRequest = PaymentRequest.builder()
                 .id(UUID.randomUUID())
@@ -218,17 +218,17 @@ class PaymentServiceCompleteTest {
         //then
         Optional<Payment> payment = paymentRepository.findByOrderId(orderId);
         Optional<OrderOutbox> orderOutbox = orderOutboxRepository.findByTypeAndSagaIdAndPaymentStatus(
-                ORDER_SAGA_NAME, sagaId, PaymentStatus.FAILED);
+                ORDER_SAGA_NAME, sagaId, PaymentStatus.COMPLETED);
 
         assertThat(orderOutbox).isPresent();
-        String payload = orderOutbox.get().getPayload();
-        OrderEventPayload orderEventPayload = objectMapper.readValue(payload, OrderEventPayload.class);
+        OrderEventPayload orderEventPayload = objectMapper.readValue(orderOutbox.get().getPayload(),
+                OrderEventPayload.class);
 
-        assertThat(paymentRepository.count()).isEqualTo(1);
         assertThat(payment).isPresent();
-        assertThat(payment.get().getStatus()).isEqualTo(PaymentStatus.FAILED);
-        assertThat(orderEventPayload.getFailureMessages()).isEqualTo(
-                List.of("총 가격은 0보다 커야합니다."));
+        assertThat(payment.get().getStatus()).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(orderEventPayload.getFailureMessages()).isEqualTo(List.of());
+        assertThat(creditEntryRepository.findByCustomerId(customerId).orElseThrow().getTotalCreditAmount())
+                .isEqualTo(new Money(new BigDecimal("1000.00")));
     }
 
     @DisplayName("결제를 요청한 금액이 0보다 작으면 결제에 실패한다.")
@@ -261,7 +261,7 @@ class PaymentServiceCompleteTest {
         assertThat(payment).isPresent();
         assertThat(payment.get().getStatus()).isEqualTo(PaymentStatus.FAILED);
         assertThat(orderEventPayload.getFailureMessages()).isEqualTo(
-                List.of("총 가격은 0보다 커야합니다."));
+                List.of("총 가격은 0 이상이어야 합니다."));
     }
 
     @DisplayName("결제를 요청한 Customer에 대한 CreditEntry 정보가 없으면 예외가 발생한다.")

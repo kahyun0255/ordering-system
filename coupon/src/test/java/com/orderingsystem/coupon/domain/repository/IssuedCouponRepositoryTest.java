@@ -1,6 +1,7 @@
 package com.orderingsystem.coupon.domain.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orderingsystem.common.domain.status.IssuedCouponStatus;
 import com.orderingsystem.coupon.domain.model.IssuedCoupon;
@@ -12,6 +13,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
 
 @DataJpaTest
@@ -20,6 +23,9 @@ class IssuedCouponRepositoryTest {
 
     @Autowired
     private IssuedCouponRepository issuedCouponRepository;
+
+    @Autowired
+    private TestEntityManager testEntityManager;
 
     @AfterEach
     void tearDown() {
@@ -81,14 +87,13 @@ class IssuedCouponRepositoryTest {
     void shouldRedeemCouponsWhenIdsAndStatusMatch() {
         //given
         UUID userId = UUID.randomUUID();
-        UUID couponId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
         LocalDateTime now = LocalDateTime.now();
 
-        IssuedCoupon coupon1 = createIssuedCoupon(userId, couponId, IssuedCouponStatus.ISSUED, now);
-        IssuedCoupon coupon2 = createIssuedCoupon(userId, couponId, IssuedCouponStatus.ISSUED, now);
+        IssuedCoupon coupon1 = createIssuedCoupon(userId, UUID.randomUUID(), IssuedCouponStatus.ISSUED, now);
+        IssuedCoupon coupon2 = createIssuedCoupon(userId, UUID.randomUUID(), IssuedCouponStatus.ISSUED, now);
 
-        IssuedCoupon expiredCoupon = createIssuedCoupon(userId, couponId, IssuedCouponStatus.EXPIRED, now);
+        IssuedCoupon expiredCoupon = createIssuedCoupon(userId, UUID.randomUUID(), IssuedCouponStatus.EXPIRED, now);
 
         issuedCouponRepository.saveAll(List.of(coupon1, coupon2, expiredCoupon));
 
@@ -116,6 +121,47 @@ class IssuedCouponRepositoryTest {
         IssuedCoupon untouchedCoupon = issuedCouponRepository.findById(expiredCoupon.getId()).orElseThrow();
         assertThat(untouchedCoupon.getStatus()).isEqualTo(IssuedCouponStatus.EXPIRED);
         assertThat(untouchedCoupon.getOrderId()).isNull();
+    }
+
+    @DisplayName("같은 유저에게 같은 쿠폰을 두 번 저장하면 unique 제약 위반 예외가 발생한다.")
+    @Test
+    void shouldThrowDataIntegrityViolationException_whenSavingDuplicateUserIdAndCouponId() {
+        //given
+        UUID userId = UUID.randomUUID();
+        UUID couponId = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now();
+
+        issuedCouponRepository.saveAndFlush(createIssuedCoupon(userId, couponId, IssuedCouponStatus.ISSUED, now));
+
+        //when, then
+        assertThatThrownBy(() -> issuedCouponRepository.saveAndFlush(
+                createIssuedCoupon(userId, couponId, IssuedCouponStatus.ISSUED, now)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        testEntityManager.clear();
+    }
+
+    @DisplayName("쿠폰 ID 목록과 유저 ID 목록에 모두 포함된 발급 쿠폰만 조회한다.")
+    @Test
+    void shouldReturnOnlyMatchingIssuedCoupons_whenFindingByCouponIdsAndUserIds() {
+        //given
+        UUID userId = UUID.randomUUID();
+        UUID otherUserId = UUID.randomUUID();
+        UUID couponId = UUID.randomUUID();
+        UUID otherCouponId = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now();
+
+        IssuedCoupon target = createIssuedCoupon(userId, couponId, IssuedCouponStatus.ISSUED, now);
+        IssuedCoupon otherUser = createIssuedCoupon(otherUserId, couponId, IssuedCouponStatus.ISSUED, now);
+        IssuedCoupon otherCoupon = createIssuedCoupon(userId, otherCouponId, IssuedCouponStatus.ISSUED, now);
+        issuedCouponRepository.saveAll(List.of(target, otherUser, otherCoupon));
+
+        //when
+        List<IssuedCoupon> result = issuedCouponRepository.findAllByCouponIdInAndUserIdIn(
+                List.of(couponId), List.of(userId));
+
+        //then
+        assertThat(result).extracting(IssuedCoupon::getId).containsExactly(target.getId());
     }
 
     private IssuedCoupon createIssuedCoupon(UUID userId, UUID couponId, IssuedCouponStatus status, LocalDateTime now) {

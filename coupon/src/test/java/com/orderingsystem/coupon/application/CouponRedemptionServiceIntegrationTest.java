@@ -3,7 +3,10 @@ package com.orderingsystem.coupon.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.then;
+import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -474,6 +477,76 @@ class CouponRedemptionServiceIntegrationTest {
         assertThat(after.get().getStatus()).isEqualTo(IssuedCouponStatus.USED);
         assertThat(after.get().getUsedAt()).isNotNull();
         assertThat(after.get().getOrderId()).isNotNull();
+    }
+
+    @DisplayName("여러 쿠폰 중 일부만 사용 처리되면 사용 처리된 쿠폰을 ISSUED로 되돌리고 실패 응답을 저장한다.")
+    @Test
+    void shouldRestoreRedeemedCouponToIssued_whenOnlySomeCouponsAreRedeemed() {
+        // given
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID otherOrderId = UUID.randomUUID();
+
+        IssuedCoupon couponA = issuedCouponRepository.save(IssuedCoupon.builder()
+                .userId(userId)
+                .couponId(UUID.randomUUID())
+                .status(IssuedCouponStatus.ISSUED)
+                .expiredAt(LocalDateTime.now().plusDays(1))
+                .issuedAt(LocalDateTime.now().minusDays(3))
+                .build());
+
+        // 검증 이후 다른 주문이 먼저 사용한 쿠폰
+        IssuedCoupon couponB = issuedCouponRepository.save(IssuedCoupon.builder()
+                .userId(userId)
+                .couponId(UUID.randomUUID())
+                .status(IssuedCouponStatus.USED)
+                .orderId(otherOrderId)
+                .usedAt(LocalDateTime.now().minusMinutes(1))
+                .expiredAt(LocalDateTime.now().plusDays(1))
+                .issuedAt(LocalDateTime.now().minusDays(3))
+                .build());
+
+        List<Long> issuedCouponIds = List.of(couponA.getId(), couponB.getId());
+
+        // 검증 시점에는 두 쿠폰 모두 ISSUED로 조회된 상황
+        List<IssuedCoupon> staleSnapshot = List.of(
+                IssuedCoupon.builder().id(couponA.getId()).userId(userId).couponId(couponA.getCouponId())
+                        .status(IssuedCouponStatus.ISSUED).issuedAt(couponA.getIssuedAt()).build(),
+                IssuedCoupon.builder().id(couponB.getId()).userId(userId).couponId(couponB.getCouponId())
+                        .status(IssuedCouponStatus.ISSUED).issuedAt(couponB.getIssuedAt()).build()
+        );
+        willReturn(staleSnapshot).given(issuedCouponRepository).findAllById(issuedCouponIds);
+
+        CouponRequest couponRequest = CouponRequest.builder()
+                .id(UUID.randomUUID())
+                .orderId(orderId)
+                .userId(userId)
+                .sagaId(UUID.randomUUID())
+                .issuedCouponIds(issuedCouponIds)
+                .createdAt(Instant.now())
+                .failureMessages(null)
+                .action(CouponActions.USE)
+                .build();
+
+        // when
+        couponRedemptionService.redeem(couponRequest);
+
+        // then
+        IssuedCoupon afterA = issuedCouponRepository.findById(couponA.getId()).orElseThrow();
+        assertThat(afterA.getStatus()).isEqualTo(IssuedCouponStatus.ISSUED);
+        assertThat(afterA.getOrderId()).isNull();
+        assertThat(afterA.getUsedAt()).isNull();
+
+        IssuedCoupon afterB = issuedCouponRepository.findById(couponB.getId()).orElseThrow();
+        assertThat(afterB.getStatus()).isEqualTo(IssuedCouponStatus.USED);
+        assertThat(afterB.getOrderId()).isEqualTo(otherOrderId);
+
+        assertThat(orderOutboxRepository.count()).isEqualTo(1L);
+        then(couponDataMapper).should().redeemCouponToCouponOrderEventPayload(
+                any(),
+                eq(0),
+                argThat(list -> list.contains("쿠폰 사용 중 오류 발생."))
+        );
     }
 
 }

@@ -50,8 +50,8 @@ public class Payment extends AggregateRoot {
     }
 
     public void validatePayment(List<String> failureMessages) {
-        if (price == null || !price.isGreaterThanZero()) {
-            failureMessages.add("총 가격은 0보다 커야합니다.");
+        if (price == null || !price.isGreaterThanOrEqualToZero()) {
+            failureMessages.add("총 가격은 0 이상이어야 합니다.");
         }
     }
 

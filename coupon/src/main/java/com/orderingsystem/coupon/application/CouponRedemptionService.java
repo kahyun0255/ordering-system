@@ -84,9 +84,23 @@ public class CouponRedemptionService {
                             + "User Id : [{}], Coupon Id : [{}]",
                     request.getIssuedCouponIds().size(), updatedCount, request.getOrderId(), request.getUserId(),
                     request.getIssuedCouponIds());
+            restorePartiallyRedeemedCoupons(request, updatedCount);
             failureMessage.add("쿠폰 사용 중 오류 발생.");
+            return 0;
         }
         return updatedCount;
+    }
+
+    private void restorePartiallyRedeemedCoupons(CouponRequest request, int updatedCount) {
+        if (updatedCount == 0) {
+            return;
+        }
+
+        int restoreCount = issuedCouponRepository.redeemCancelCoupons(IssuedCouponStatus.ISSUED, request.getOrderId(),
+                IssuedCouponStatus.USED);
+
+        log.warn("일부만 사용 처리된 쿠폰을 ISSUED 상태로 되돌림. OrderId : [{}], Updated Count : [{}], RestoreCount : [{}]",
+                request.getOrderId(), updatedCount, restoreCount);
     }
 
     private void saveResultToOutbox(CouponRequest request, int updatedCount, List<String> failureMessage) {

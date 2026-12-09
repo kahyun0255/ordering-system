@@ -168,7 +168,7 @@ class PaymentServiceCancelTest {
 
         assertThat(payment).isPresent();
         assertThat(payment.get().getStatus()).isEqualTo(PaymentStatus.FAILED);
-        assertThat(orderEventPayload.getFailureMessages()).isEqualTo(List.of("총 가격은 0보다 커야합니다."));
+        assertThat(orderEventPayload.getFailureMessages()).isEqualTo(List.of("총 가격은 0 이상이어야 합니다."));
     }
 
     @DisplayName("해당 결제 취소 요청을 이미 처리했고 성공적으로 처리 완료되었을 경우, 결제 로직을 진행하지 않는다.")
