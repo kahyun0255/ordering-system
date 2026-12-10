@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class OrderTest {
 
@@ -453,6 +455,85 @@ class OrderTest {
         assertThatThrownBy(order4::approve)
                 .isInstanceOf(OrderDomainException.class)
                 .hasMessage("승인할 수 없는 주문 상태입니다.");
+    }
+
+    @DisplayName("Order Status가 ACCEPTED 상태면 REJECTING 상태로 갱신할 수 있다.")
+    @Test
+    void shouldUpdateOrderStatusToRejecting_whenStatusIsAccepted() {
+        //given
+        Order order = orderOf(OrderStatus.ACCEPTED);
+
+        //when
+        order.rejecting();
+
+        //then
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.REJECTING);
+    }
+
+    @DisplayName("Order Status가 ACCEPTED 상태가 아니면 REJECTING 상태로 갱신할 수 없다.")
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"ACCEPTED"}, mode = EnumSource.Mode.EXCLUDE)
+    void shouldThrowOrderDomainException_whenRejectingOrderNotAccepted(OrderStatus orderStatus) {
+        //given
+        Order order = orderOf(orderStatus);
+
+        //when, then
+        assertThatThrownBy(order::rejecting)
+                .isInstanceOf(OrderDomainException.class)
+                .hasMessage("거절할 수 없는 주문 상태입니다.");
+        assertThat(order.getOrderStatus()).isEqualTo(orderStatus);
+    }
+
+    @DisplayName("Order Status가 REJECTING 상태면 REJECTED 상태로 갱신할 수 있다.")
+    @Test
+    void shouldUpdateOrderStatusToRejected_whenStatusIsRejecting() {
+        //given
+        Order order = orderOf(OrderStatus.REJECTING);
+
+        //when
+        order.reject();
+
+        //then
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.REJECTED);
+    }
+
+    @DisplayName("Order Status가 이미 REJECTED 상태면 예외 없이 그대로 둔다.")
+    @Test
+    void shouldKeepRejectedStatus_whenRejectingAlreadyRejectedOrder() {
+        //given
+        Order order = orderOf(OrderStatus.REJECTED);
+
+        //when
+        order.reject();
+
+        //then
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.REJECTED);
+    }
+
+    @DisplayName("Order Status가 REJECTING, REJECTED 상태가 아니면 REJECTED 상태로 갱신할 수 없다.")
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"REJECTING", "REJECTED"}, mode = EnumSource.Mode.EXCLUDE)
+    void shouldThrowOrderDomainException_whenCompletingRejectionOfOrderNotRejecting(OrderStatus orderStatus) {
+        //given
+        Order order = orderOf(orderStatus);
+
+        //when, then
+        assertThatThrownBy(order::reject)
+                .isInstanceOf(OrderDomainException.class)
+                .hasMessage("거절 완료할 수 없는 주문 상태입니다.");
+        assertThat(order.getOrderStatus()).isEqualTo(orderStatus);
+    }
+
+    private Order orderOf(OrderStatus orderStatus) {
+        return Order.builder()
+                .id(UUID.randomUUID())
+                .customerId(UUID.randomUUID())
+                .restaurantId(UUID.randomUUID())
+                .address(UUID.randomUUID())
+                .items(List.of(getOrderItem()))
+                .price(new Money(new BigDecimal("2.00")))
+                .orderStatus(orderStatus)
+                .build();
     }
 
     @DisplayName("Order Status가 PAID 상태면 CANCELLING 상태로 갱신할 수 있다.")

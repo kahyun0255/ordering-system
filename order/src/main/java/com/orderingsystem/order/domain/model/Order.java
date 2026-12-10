@@ -179,6 +179,9 @@ public class Order extends AggregateRoot {
     }
 
     public OrderRejectedEvent rejecting() {
+        if (orderStatus != OrderStatus.ACCEPTED) {
+            throw new OrderDomainException("거절할 수 없는 주문 상태입니다.");
+        }
         orderStatus = OrderStatus.REJECTING;
         return new OrderRejectedEvent(this, ZonedDateTime.now());
     }
@@ -219,6 +222,14 @@ public class Order extends AggregateRoot {
     }
 
     public void reject() {
+        if (orderStatus == OrderStatus.REJECTED) {
+            log.warn("이미 거절된 주문입니다. 중복 거절 요청을 무시합니다. OrderId : [{}]", this.id);
+            return;
+        }
+
+        if (orderStatus != OrderStatus.REJECTING) {
+            throw new OrderDomainException("거절 완료할 수 없는 주문 상태입니다.");
+        }
         orderStatus = OrderStatus.REJECTED;
     }
 
