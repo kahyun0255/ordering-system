@@ -86,6 +86,7 @@ class OrderControllerRejectTest extends ControllerTestSupport {
                 .orderId(orderId)
                 .restaurantId(restaurantId)
                 .status(OrderApprovalStatus.ACCEPTED)
+                .sagaId(UUID.randomUUID())
                 .build();
         orderApprovalRepository.save(orderApproval);
 
@@ -343,6 +344,7 @@ class OrderControllerRejectTest extends ControllerTestSupport {
                 .id(UUID.randomUUID())
                 .orderId(UUID.randomUUID())
                 .restaurantId(restaurantId)
+                .sagaId(UUID.randomUUID())
                 .status(orderApprovalStatus)
                 .build();
 

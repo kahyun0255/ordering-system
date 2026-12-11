@@ -69,6 +69,7 @@ class OrderControllerApproveTest extends ControllerTestSupport {
                 .id(UUID.randomUUID())
                 .orderId(UUID.randomUUID())
                 .status(OrderApprovalStatus.ACCEPTED)
+                .sagaId(UUID.randomUUID())
                 .restaurantId(restaurant.getRestaurantId())
                 .build();
         orderApprovalRepository.save(orderApproval);
@@ -120,6 +121,7 @@ class OrderControllerApproveTest extends ControllerTestSupport {
                 .orderId(UUID.randomUUID())
                 .status(orderApprovalStatus)
                 .restaurantId(restaurant.getRestaurantId())
+                .sagaId(UUID.randomUUID())
                 .build();
         orderApprovalRepository.save(orderApproval);
 
@@ -173,6 +175,7 @@ class OrderControllerApproveTest extends ControllerTestSupport {
                 .orderId(UUID.randomUUID())
                 .status(OrderApprovalStatus.ACCEPTED)
                 .restaurantId(restaurant.getRestaurantId())
+                .sagaId(UUID.randomUUID())
                 .build();
         orderApprovalRepository.save(orderApproval);
 
@@ -262,6 +265,7 @@ class OrderControllerApproveTest extends ControllerTestSupport {
                 .orderId(UUID.randomUUID())
                 .status(OrderApprovalStatus.ACCEPTED)
                 .restaurantId(restaurant.getRestaurantId())
+                .sagaId(UUID.randomUUID())
                 .build();
         orderApprovalRepository.save(orderApproval);
 
@@ -317,6 +321,7 @@ class OrderControllerApproveTest extends ControllerTestSupport {
                 .orderId(UUID.randomUUID())
                 .status(OrderApprovalStatus.ACCEPTED)
                 .restaurantId(restaurant.getRestaurantId())
+                .sagaId(UUID.randomUUID())
                 .build();
         orderApprovalRepository.save(orderApproval);
 
@@ -368,6 +373,7 @@ class OrderControllerApproveTest extends ControllerTestSupport {
                 .orderId(UUID.randomUUID())
                 .status(OrderApprovalStatus.ACCEPTED)
                 .restaurantId(otherRestaurant.getRestaurantId())
+                .sagaId(UUID.randomUUID())
                 .build();
         orderApprovalRepository.save(otherOrderApproval);
 

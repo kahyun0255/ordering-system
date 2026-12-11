@@ -36,6 +36,9 @@ public class OrderApproval extends BaseEntity {
     private UUID restaurantId;
     private UUID orderId;
 
+    @Column(columnDefinition = "varchar(36)")
+    private UUID sagaId;
+
     @Enumerated(EnumType.STRING)
     private OrderApprovalStatus status;
 

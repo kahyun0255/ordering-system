@@ -66,6 +66,7 @@ public class RestaurantInfo {
                 .id(UUID.randomUUID())
                 .restaurantId(this.restaurantId)
                 .orderId(this.orderDetail.getOrderId())
+                .sagaId(sagaId)
                 .status(OrderApprovalStatus.ACCEPTED)
                 .build();
 
@@ -80,6 +81,7 @@ public class RestaurantInfo {
                 .id(UUID.randomUUID())
                 .restaurantId(this.getRestaurantId())
                 .orderId(this.orderDetail.getOrderId())
+                .sagaId(sagaId)
                 .status(OrderApprovalStatus.DECLINED)
                 .build();
 
