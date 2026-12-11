@@ -112,34 +112,67 @@ public class OrderRestaurantApprovalService {
 
     @Transactional
     public void reject(PaymentResponse response) {
+        log.info("환불 완료 응답 수신. 주문 거절 reject 시작. OrderId : [{}], SagaId : [{}]",
+                response.getOrderId(), response.getSagaId());
+
+        if (checkAndMarkProcessed(response.getId(), response.getOrderId(), response.getSagaId(),
+                MessageType.PAYMENT_ROLLBACK)) {
+            return;
+        }
+
+        Optional<PaymentOutbox> refundOutboxResponse = paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(
+                response.getSagaId(), SagaStatus.COMPENSATING);
+
+        if (refundOutboxResponse.isEmpty()) {
+            log.info("해당 SagaId : [{}]에 대한 COMPENSATING 상태의 Payment Outbox가 없어 환불 완료 메시지를 무시합니다. OrderId : [{}]",
+                    response.getSagaId(), response.getOrderId());
+            return;
+        }
+
         Order order = findOrder(response.getOrderId());
+        order.reject();
 
         SagaStatus sagaStatus = OrderStatusToSagaStatus.orderStatusToSagaStatus(order.getOrderStatus());
 
-        couponOutboxHelper.saveCouponOutboxMessage(
-                orderDataMapper.orderToCouponRollbackEventPayload(order, response.getSagaId()),
-                order.getOrderStatus(),
-                sagaStatus,
-                response.getSagaId()
-        );
+        if (order.hasCoupon()) {
+            couponOutboxHelper.saveCouponOutboxMessage(
+                    orderDataMapper.orderToCouponRollbackEventPayload(order, response.getSagaId()),
+                    order.getOrderStatus(),
+                    sagaStatus,
+                    response.getSagaId()
+            );
+        } else {
+            log.info("쿠폰을 사용하지 않는 주문이므로 쿠폰 복구를 요청하지 않습니다. Order Id : [{}]", response.getOrderId());
+        }
 
-        order.reject();
-        log.info("주문 reject 처리 완료. orderId : {}", response.getOrderId());
+        updatePaymentOutbox(refundOutboxResponse.get(), order.getOrderStatus(), sagaStatus);
+
+        paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(response.getSagaId(), SagaStatus.PROCESSING)
+                .ifPresent(paymentOutbox -> updatePaymentOutbox(paymentOutbox, order.getOrderStatus(), sagaStatus));
+
+        restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(response.getSagaId(),
+                        SagaStatus.COMPENSATING)
+                .ifPresent(restaurantAcceptOutbox ->
+                        updateRestaurantAcceptOutbox(restaurantAcceptOutbox, order.getOrderStatus(), sagaStatus));
+
+        log.info("주문 reject 처리 완료. Order Id : [{}], Saga Id : [{}]", response.getOrderId(), response.getSagaId());
     }
 
     private boolean checkAndMarkProcessed(RestaurantOrderDecisionResponse restaurantOrderDecisionResponse,
                                           MessageType messageType) {
+        return checkAndMarkProcessed(restaurantOrderDecisionResponse.getId(),
+                restaurantOrderDecisionResponse.getOrderId(), restaurantOrderDecisionResponse.getSagaId(), messageType);
+    }
+
+    private boolean checkAndMarkProcessed(UUID messageId, UUID orderId, UUID sagaId, MessageType messageType) {
         int inserted = processedMessageRepository.insertIgnore(
-                restaurantOrderDecisionResponse.getId(),
+                messageId,
                 messageType.name(),
                 ZonedDateTime.now()
         );
 
         if (inserted == 0) {
-            log.info("이미 {} 메시지가 처리되었습니다. Order Id : {}, Saga Id : {}",
-                    messageType,
-                    restaurantOrderDecisionResponse.getOrderId(),
-                    restaurantOrderDecisionResponse.getSagaId());
+            log.info("이미 {} 메시지가 처리되었습니다. Order Id : {}, Saga Id : {}", messageType, orderId, sagaId);
             return true;
         }
 
