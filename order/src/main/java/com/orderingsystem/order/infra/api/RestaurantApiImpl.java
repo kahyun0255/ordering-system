@@ -2,6 +2,7 @@ package com.orderingsystem.order.infra.api;
 
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
+import com.orderingsystem.common.security.InternalApiHeaders;
 import com.orderingsystem.order.application.port.out.RestaurantApi;
 import com.orderingsystem.order.application.dto.request.CreateOrderApplicationRequest;
 import com.orderingsystem.order.domain.exception.RestaurantServiceException;
@@ -24,9 +25,11 @@ public class RestaurantApiImpl implements RestaurantApi {
 
     private final WebClient webClient;
 
-    public RestaurantApiImpl(@Value("${url.restaurant}") String serviceUrl) {
+    public RestaurantApiImpl(@Value("${url.restaurant}") String serviceUrl,
+                             @Value("${internal-api.secret}") String internalApiSecret) {
         this.webClient = WebClient.builder()
                 .baseUrl(serviceUrl)
+                .defaultHeader(InternalApiHeaders.INTERNAL_API_KEY, internalApiSecret)
                 .build();
     }
 

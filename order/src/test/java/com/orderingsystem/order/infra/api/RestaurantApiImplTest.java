@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.Money;
+import com.orderingsystem.common.security.InternalApiHeaders;
 import com.orderingsystem.order.application.dto.request.CreateOrderApplicationRequest;
 import com.orderingsystem.order.application.dto.request.OrderAddressApplicationRequest;
 import com.orderingsystem.order.application.dto.request.OrderItemApplicationRequest;
@@ -32,6 +33,7 @@ class RestaurantApiImplTest {
     private static MockWebServer server;
     private RestaurantApiImpl restaurantApi;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private static final String INTERNAL_API_SECRET = "test-internal-api-secret";
 
     @BeforeAll
     static void beforeAll() throws IOException {
@@ -47,7 +49,7 @@ class RestaurantApiImplTest {
     @BeforeEach
     void setUp() {
         String baseUrl = server.url("/").toString();
-        restaurantApi = new RestaurantApiImpl(baseUrl);
+        restaurantApi = new RestaurantApiImpl(baseUrl, INTERNAL_API_SECRET);
     }
 
     @DisplayName("200 OK를 반환받으면 예외가 발생하지 않고 통과한다.")
@@ -118,7 +120,7 @@ class RestaurantApiImplTest {
         //given
         server.shutdown();
 
-        RestaurantApiImpl apiWithDeadUrl = new RestaurantApiImpl("http://localhost:65001");
+        RestaurantApiImpl apiWithDeadUrl = new RestaurantApiImpl("http://localhost:65001", INTERNAL_API_SECRET);
         CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
 
         //when, then
@@ -133,7 +135,7 @@ class RestaurantApiImplTest {
         // 다음 테스트를 위해 다시 서버 기동
         server = new MockWebServer();
         server.start();
-        restaurantApi = new RestaurantApiImpl(server.url("/").toString());
+        restaurantApi = new RestaurantApiImpl(server.url("/").toString(), INTERNAL_API_SECRET);
     }
 
     @DisplayName("재고 예약 해제를 요청하면 sagaId로 DELETE 요청을 보낸다.")
@@ -160,7 +162,7 @@ class RestaurantApiImplTest {
         slowServer.start();
         slowServer.enqueue(new MockResponse().setResponseCode(204).setHeadersDelay(4, TimeUnit.SECONDS));
 
-        RestaurantApiImpl slowApi = new RestaurantApiImpl(slowServer.url("/").toString());
+        RestaurantApiImpl slowApi = new RestaurantApiImpl(slowServer.url("/").toString(), INTERNAL_API_SECRET);
         CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
 
         //when, then
@@ -175,6 +177,39 @@ class RestaurantApiImplTest {
         } finally {
             slowServer.shutdown();
         }
+    }
+
+    @DisplayName("재고 예약 요청에 내부 API 인증 헤더를 담아 보낸다.")
+    @Test
+    void shouldSendInternalApiKeyHeader_whenRequestingStockReservation() throws InterruptedException {
+        //given
+        server.enqueue(new MockResponse().setResponseCode(204));
+        CreateOrderApplicationRequest request = getCreateOrderApplicationRequest();
+
+        //when
+        restaurantApi.validateAndReserveStock(request, UUID.randomUUID());
+
+        //then
+        RecordedRequest recordedRequest = server.takeRequest(1, TimeUnit.SECONDS);
+        assertThat(recordedRequest).isNotNull();
+        assertThat(recordedRequest.getHeader(InternalApiHeaders.INTERNAL_API_KEY)).isEqualTo(INTERNAL_API_SECRET);
+    }
+
+    @DisplayName("재고 예약 해제 요청에 내부 API 인증 헤더를 담아 보낸다.")
+    @Test
+    void shouldSendInternalApiKeyHeader_whenCancellingStockReservation() throws InterruptedException {
+        //given
+        server.enqueue(new MockResponse().setResponseCode(204));
+        UUID sagaId = UUID.randomUUID();
+
+        //when
+        restaurantApi.cancelStockReservation(sagaId);
+
+        //then
+        RecordedRequest recordedRequest = server.takeRequest(1, TimeUnit.SECONDS);
+        assertThat(recordedRequest).isNotNull();
+        assertThat(recordedRequest.getPath()).isEqualTo("/internal/restaurants/reservations/" + sagaId);
+        assertThat(recordedRequest.getHeader(InternalApiHeaders.INTERNAL_API_KEY)).isEqualTo(INTERNAL_API_SECRET);
     }
 
     private CreateOrderApplicationRequest getCreateOrderApplicationRequest() {
