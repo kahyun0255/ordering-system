@@ -2,6 +2,7 @@ package com.orderingsystem.order.infra.api;
 
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 
+import com.orderingsystem.common.security.InternalApiHeaders;
 import com.orderingsystem.order.application.dto.request.ValidationCouponApplicationRequest;
 import com.orderingsystem.order.application.dto.response.CouponValidationResponse;
 import com.orderingsystem.order.application.port.out.CouponApi;
@@ -25,9 +26,11 @@ public class CouponApiImpl implements CouponApi {
     @Value("${url.coupon-endpoint}")
     private String couponEndpoint;
 
-    public CouponApiImpl(@Value("${url.coupon}") String serviceUrl) {
+    public CouponApiImpl(@Value("${url.coupon}") String serviceUrl,
+                         @Value("${internal-api.secret}") String internalApiSecret) {
         this.webClient = WebClient.builder()
                 .baseUrl(serviceUrl)
+                .defaultHeader(InternalApiHeaders.INTERNAL_API_KEY, internalApiSecret)
                 .build();
     }
 
