@@ -1,68 +1,29 @@
 package com.orderingsystem.order.domain.model.outbox;
 
 import com.orderingsystem.common.domain.status.OrderStatus;
+import com.orderingsystem.common.outbox.SagaOutbox;
 import com.orderingsystem.common.saga.SagaStatus;
-import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import jakarta.persistence.Version;
-import java.time.ZonedDateTime;
-import java.util.Objects;
-import java.util.UUID;
 import lombok.AccessLevel;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.experimental.SuperBuilder;
 
 @Entity
 @Table(name = "restaurant_accept_outbox")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-@AllArgsConstructor(access = AccessLevel.PRIVATE)
-@Builder
-public class RestaurantAcceptOutbox {
-
-    @Id
-    private UUID id;
-
-    private UUID sagaId;
-    private ZonedDateTime createdAt;
-    private ZonedDateTime processedAt;
-    private String type;
-
-    @Column(name = "payload", columnDefinition = "TEXT", nullable = false)
-    private String payload;
+@SuperBuilder
+public class RestaurantAcceptOutbox extends SagaOutbox {
 
     @Enumerated(EnumType.STRING)
     private SagaStatus sagaStatus;
 
     @Enumerated(EnumType.STRING)
     private OrderStatus orderStatus;
-
-    @Version
-    private Long version;
-
-    @Override
-    public boolean equals(Object o) {
-        if (o == null || getClass() != o.getClass()) {
-            return false;
-        }
-        RestaurantAcceptOutbox that = (RestaurantAcceptOutbox) o;
-        return Objects.equals(id, that.id);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hashCode(id);
-    }
-
-    public void updateProcessedAt(ZonedDateTime processedAt) {
-        this.processedAt = processedAt;
-    }
 
     public void updateOrderStatus(OrderStatus orderStatus) {
         this.orderStatus = orderStatus;
@@ -71,4 +32,5 @@ public class RestaurantAcceptOutbox {
     public void updateSagaStatus(SagaStatus sagaStatus) {
         this.sagaStatus = sagaStatus;
     }
+
 }
