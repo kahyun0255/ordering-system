@@ -18,7 +18,7 @@ public class CouponInternalController {
     private final CouponValidationService couponValidationService;
 
     @PostMapping("/validation")
-    private ResponseEntity<CouponValidationResponse> validateCoupons(@RequestBody CouponValidationRequest request){
+    public ResponseEntity<CouponValidationResponse> validateCoupons(@RequestBody CouponValidationRequest request){
         return ResponseEntity.ok(couponValidationService.validateAndCalculate(request));
     }
 
