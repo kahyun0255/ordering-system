@@ -20,7 +20,7 @@ public interface OrderOutboxRepository extends JpaRepository<OrderOutbox, UUID> 
     boolean existsByTypeAndSagaIdAndSagaStatus(String type, UUID sagaId, SagaStatus sagaStatus);
 
     @Modifying
-    @Query(value = "DELETE FROM coupon_outbox WHERE created_at < :threshold", nativeQuery = true)
+    @Query(value = "DELETE FROM order_outbox WHERE created_at < :threshold", nativeQuery = true)
     int deleteOlderThan(ZonedDateTime threshold);
 
     Optional<OrderOutbox> findBySagaIdAndSagaStatus(UUID sagaId, SagaStatus sagaStatus);
