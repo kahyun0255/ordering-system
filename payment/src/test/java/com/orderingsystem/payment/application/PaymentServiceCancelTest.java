@@ -186,7 +186,7 @@ class PaymentServiceCancelTest {
                 .build();
 
         processedMessageRepository.save(ProcessedMessage.builder()
-                .messageId(paymentRequest.getSagaId())
+                .messageId(paymentRequest.getId())
                 .messageType(MessageType.CANCEL_PAYMENT)
                 .processedAt(ZonedDateTime.now())
                 .build());
@@ -390,7 +390,7 @@ class PaymentServiceCancelTest {
         PaymentRequest paymentRequest = cancelPaymentRequestOf(orderId);
 
         processedMessageRepository.save(ProcessedMessage.builder()
-                .messageId(paymentRequest.getSagaId())
+                .messageId(paymentRequest.getId())
                 .messageType(MessageType.CANCEL_PAYMENT)
                 .processedAt(ZonedDateTime.now())
                 .build());

@@ -336,7 +336,7 @@ class PaymentServiceCompleteTest {
                 .build();
 
         processedMessageRepository.save(ProcessedMessage.builder()
-                .messageId(paymentRequest.getSagaId())
+                .messageId(paymentRequest.getId())
                 .messageType(MessageType.COMPLETE_PAYMENT)
                 .processedAt(ZonedDateTime.now())
                 .build());
@@ -374,7 +374,7 @@ class PaymentServiceCompleteTest {
                 .build();
 
         processedMessageRepository.save(ProcessedMessage.builder()
-                .messageId(paymentRequest.getId())
+                .messageId(paymentRequest.getSagaId())
                 .messageType(MessageType.COMPLETE_PAYMENT)
                 .processedAt(ZonedDateTime.now())
                 .build());
@@ -411,7 +411,7 @@ class PaymentServiceCompleteTest {
                 .build();
 
         processedMessageRepository.save(ProcessedMessage.builder()
-                .messageId(paymentRequest.getSagaId())
+                .messageId(paymentRequest.getId())
                 .messageType(MessageType.COMPLETE_PAYMENT)
                 .processedAt(ZonedDateTime.now())
                 .build());
@@ -491,6 +491,32 @@ class PaymentServiceCompleteTest {
         assertThat(paymentRepository.count()).isEqualTo(1L);
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
         assertThat(creditEntry.getTotalCreditAmount()).isEqualTo(new Money(new BigDecimal("1000.00")));
+    }
+
+    @DisplayName("같은 메시지 id로 결제 요청이 다시 오면 processed_messages에 이미 기록되어 있어 결제를 다시 진행하지 않는다.")
+    @Test
+    void shouldNotProcessAgain_whenSameMessageIdIsRedelivered() {
+        //given
+        PaymentRequest paymentRequest = PaymentRequest.builder()
+                .id(UUID.randomUUID())
+                .sagaId(sagaId)
+                .orderId(orderId)
+                .customerId(customerId)
+                .price(new BigDecimal("25.00"))
+                .createdAt(Instant.now())
+                .paymentOrderStatus(PaymentOrderStatus.PENDING)
+                .build();
+        paymentService.completePayment(paymentRequest);
+        long paymentCountAfterFirst = paymentRepository.count();
+
+        //when
+        paymentService.completePayment(paymentRequest);
+
+        //then
+        assertThat(paymentRepository.count()).isEqualTo(paymentCountAfterFirst);
+        assertThat(processedMessageRepository.findAll())
+                .extracting(ProcessedMessage::getMessageId)
+                .containsExactly(paymentRequest.getId());
     }
 
 }

@@ -11,6 +11,7 @@ import com.orderingsystem.payment.application.exception.PaymentApplicationExcept
 import com.orderingsystem.payment.infra.kafka.message.PaymentRequestDebeziumMessage;
 import com.orderingsystem.payment.infra.kafka.message.PaymentRequestMessage;
 import com.orderingsystem.persistence.DuplicateKeyExceptions;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
@@ -44,15 +45,16 @@ public class PaymentRequestKafkaListener implements KafkaSingleConsumer<String> 
                         message, key, partition, offset);
 
                 PaymentRequestDebeziumMessage.Payload payload = debeziumMessage.getAfter();
+                UUID messageId = UUID.fromString(payload.getId());
                 PaymentRequestMessage requestMessage = objectMapper.readValue(payload.getPayload(),
                         PaymentRequestMessage.class);
 
                 if (PaymentOrderStatus.PENDING.equals(requestMessage.getPaymentOrderStatus())) {
                     log.info("결제 진행. order Id : {}", requestMessage.getOrderId());
-                    paymentService.completePayment(requestMessage.toPaymentRequest());
+                    paymentService.completePayment(requestMessage.toPaymentRequest(messageId));
                 } else if (PaymentOrderStatus.CANCELLED.equals(requestMessage.getPaymentOrderStatus())) {
                     log.info("결제 취소 진행. order Id : {}", requestMessage.getOrderId());
-                    paymentService.cancelPayment(requestMessage.toPaymentRequest(),
+                    paymentService.cancelPayment(requestMessage.toPaymentRequest(messageId),
                             getRollbackOrderStatus(payload, requestMessage));
                 }
             }

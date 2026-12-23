@@ -135,7 +135,7 @@ public class PaymentService {
 
     private boolean checkAndMarkProcessed(PaymentRequest paymentRequest, MessageType messageType) {
         int inserted = processedMessageRepository.insertIgnore(
-                paymentRequest.getSagaId(),
+                paymentRequest.getId(),
                 messageType.name(),
                 ZonedDateTime.now()
         );
