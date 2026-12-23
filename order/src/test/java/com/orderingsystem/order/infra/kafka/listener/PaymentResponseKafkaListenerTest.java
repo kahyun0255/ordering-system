@@ -19,6 +19,8 @@ import com.orderingsystem.order.application.OrderPaymentSagaCoordinator;
 import com.orderingsystem.order.application.OrderRestaurantApprovalService;
 import com.orderingsystem.order.infra.kafka.message.PaymentResponseDebeziumMessage;
 import com.orderingsystem.order.infra.kafka.message.PaymentResponseMessage;
+import com.orderingsystem.persistence.MySqlErrorCodes;
+import com.orderingsystem.persistence.SqlStates;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -81,7 +83,8 @@ class PaymentResponseKafkaListenerTest {
     void shouldThrowBatchListenerFailedException_whenJsonParsingFails() throws Exception {
         //given
         given(objectMapper.readValue(MESSAGE, PaymentResponseDebeziumMessage.class))
-                .willThrow(new JsonProcessingException("invalid json") {});
+                .willThrow(new JsonProcessingException("invalid json") {
+                });
 
         //when
         BatchListenerFailedException exception = catchThrowableOfType(BatchListenerFailedException.class,
@@ -135,7 +138,8 @@ class PaymentResponseKafkaListenerTest {
         given(debeziumMessage.getAfter()).willReturn(after);
         given(after.getPayload()).willReturn(PAYLOAD);
         given(after.getId()).willReturn(UUID.randomUUID().toString());
-        given(objectMapper.readValue(PAYLOAD, PaymentResponseMessage.class)).willReturn(completedPaymentResponseMessage());
+        given(objectMapper.readValue(PAYLOAD, PaymentResponseMessage.class)).willReturn(
+                completedPaymentResponseMessage());
     }
 
     private PaymentResponseMessage completedPaymentResponseMessage() {
@@ -153,7 +157,8 @@ class PaymentResponseKafkaListenerTest {
 
     private DataIntegrityViolationException duplicateKeyException() {
         return new DataIntegrityViolationException("duplicate key",
-                new SQLException("Duplicate entry", "23000", 1062));
+                new SQLException("Duplicate entry", SqlStates.INTEGRITY_CONSTRAINT_VIOLATION,
+                        MySqlErrorCodes.DUPLICATE_ENTRY));
     }
 
 }

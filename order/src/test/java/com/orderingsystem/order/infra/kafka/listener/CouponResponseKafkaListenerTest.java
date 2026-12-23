@@ -17,6 +17,8 @@ import com.orderingsystem.common.domain.status.DebeziumOp;
 import com.orderingsystem.order.application.OrderCouponSagaCoordinator;
 import com.orderingsystem.order.infra.kafka.message.CouponResponseDebeziumMessage;
 import com.orderingsystem.order.infra.kafka.message.CouponResponseMessage;
+import com.orderingsystem.persistence.MySqlErrorCodes;
+import com.orderingsystem.persistence.SqlStates;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -75,7 +77,8 @@ class CouponResponseKafkaListenerTest {
     void shouldThrowBatchListenerFailedException_whenJsonParsingFails() throws Exception {
         //given
         given(objectMapper.readValue(MESSAGE, CouponResponseDebeziumMessage.class))
-                .willThrow(new JsonProcessingException("invalid json") {});
+                .willThrow(new JsonProcessingException("invalid json") {
+                });
 
         //when
         BatchListenerFailedException exception = catchThrowableOfType(BatchListenerFailedException.class,
@@ -93,7 +96,8 @@ class CouponResponseKafkaListenerTest {
         //given
         givenSucceededCouponResponse();
         willThrow(new DataIntegrityViolationException("duplicate key",
-                new SQLException("Duplicate entry", "23000", 1062)))
+                new SQLException("Duplicate entry", SqlStates.INTEGRITY_CONSTRAINT_VIOLATION,
+                        MySqlErrorCodes.DUPLICATE_ENTRY)))
                 .willDoNothing()
                 .given(orderCouponSagaCoordinator).process(any());
 
@@ -112,7 +116,8 @@ class CouponResponseKafkaListenerTest {
         given(debeziumMessage.getAfter()).willReturn(after);
         given(after.getPayload()).willReturn(PAYLOAD);
         given(after.getId()).willReturn(UUID.randomUUID().toString());
-        given(objectMapper.readValue(PAYLOAD, CouponResponseMessage.class)).willReturn(succeededCouponResponseMessage());
+        given(objectMapper.readValue(PAYLOAD, CouponResponseMessage.class)).willReturn(
+                succeededCouponResponseMessage());
     }
 
     private CouponResponseMessage succeededCouponResponseMessage() {
