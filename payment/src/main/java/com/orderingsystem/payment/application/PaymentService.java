@@ -19,10 +19,8 @@ import com.orderingsystem.payment.domain.repository.CreditEntryRepository;
 import com.orderingsystem.payment.domain.repository.CreditHistoryRepository;
 import com.orderingsystem.payment.domain.repository.PaymentRepository;
 import com.orderingsystem.payment.domain.repository.outbox.OrderOutboxRepository;
-import com.orderingsystem.payment.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.payment.domain.service.PaymentValidateAndCancelService;
 import com.orderingsystem.payment.domain.service.PaymentValidateAndInitiateService;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -44,19 +42,19 @@ public class PaymentService {
     private final OrderOutboxHelper orderOutboxHelper;
     private final PaymentDataMapper paymentDataMapper;
     private final PaymentValidateAndCancelService paymentValidateAndCancelService;
-    private final ProcessedMessageRepository processedMessageRepository;
     private final OrderOutboxRepository orderOutboxRepository;
+    private final IdempotencyChecker idempotencyChecker;
 
     @Transactional
     public void completePayment(PaymentRequest paymentRequest) {
-        if (checkAndMarkProcessed(paymentRequest, MessageType.COMPLETE_PAYMENT) &&
+        if (idempotencyChecker.isAlreadyProcessed(paymentRequest.getId(), MessageType.COMPLETE_PAYMENT) &&
                 isOutboxMessageProcessedForPayment(paymentRequest, PaymentStatus.COMPLETED, PaymentStatus.FAILED)) {
             log.info("해당 Saga Id : [{}] 에 대한 Outbox 메시지가 이미 결제 완료/실패 상태로 저장되어있어 메시지를 다시 처리하지 않습니다.",
                     paymentRequest.getSagaId());
             return;
         }
 
-        if (paymentRepository.existsByOrderId(paymentRequest.getOrderId())){
+        if (paymentRepository.existsByOrderId(paymentRequest.getOrderId())) {
             log.info("해당 주문에 대한 결제가 이미 존재하여 결제를 다시 진행하지 않습니다. Order Id : [{}]", paymentRequest.getOrderId());
             return;
         }
@@ -88,7 +86,8 @@ public class PaymentService {
 
     @Transactional
     public void cancelPayment(PaymentRequest paymentRequest, OrderStatus orderStatus) {
-        boolean isAlreadyReceived = checkAndMarkProcessed(paymentRequest, MessageType.CANCEL_PAYMENT);
+        boolean isAlreadyReceived = idempotencyChecker.isAlreadyProcessed(paymentRequest.getId(),
+                MessageType.CANCEL_PAYMENT);
         PaymentStatus rollbackPaymentStatus = getRollbackPaymentStatus(paymentRequest, orderStatus);
 
         if (isAlreadyReceived &&
@@ -131,16 +130,6 @@ public class PaymentService {
                         paymentRequest.getFailureMessages()),
                 paymentEvent.getPayment().getStatus(),
                 paymentRequest.getSagaId());
-    }
-
-    private boolean checkAndMarkProcessed(PaymentRequest paymentRequest, MessageType messageType) {
-        int inserted = processedMessageRepository.insertIgnore(
-                paymentRequest.getId(),
-                messageType.name(),
-                ZonedDateTime.now()
-        );
-
-        return inserted == 0;
     }
 
     private PaymentStatus getRollbackPaymentStatus(PaymentRequest paymentRequest, OrderStatus orderStatus) {

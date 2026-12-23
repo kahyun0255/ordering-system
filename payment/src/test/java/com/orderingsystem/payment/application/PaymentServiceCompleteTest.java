@@ -516,7 +516,8 @@ class PaymentServiceCompleteTest {
         assertThat(paymentRepository.count()).isEqualTo(paymentCountAfterFirst);
         assertThat(processedMessageRepository.findAll())
                 .extracting(ProcessedMessage::getMessageId)
-                .containsExactly(paymentRequest.getId());
+                .containsOnlyOnce(paymentRequest.getId())
+                .doesNotContain(sagaId);
     }
 
 }

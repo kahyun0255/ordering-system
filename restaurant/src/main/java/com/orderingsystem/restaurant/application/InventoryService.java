@@ -10,8 +10,6 @@ import com.orderingsystem.restaurant.domain.model.Product;
 import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
 import com.orderingsystem.restaurant.domain.repository.ProductRepository;
-import com.orderingsystem.restaurant.domain.repository.outbox.ProcessedMessageRepository;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -31,7 +29,7 @@ public class InventoryService {
     private final OrderApprovalRepository orderApprovalRepository;
     private final OrderOutboxHelper orderOutboxHelper;
     private final RestaurantDataMapper restaurantDataMapper;
-    private final ProcessedMessageRepository processedMessageRepository;
+    private final IdempotencyChecker idempotencyChecker;
 
     @Transactional
     public void confirm(Map<Object, Object> history) {
@@ -55,7 +53,9 @@ public class InventoryService {
 
     @Transactional
     public void cancel(Map<Object, Object> confirmed, ProductRequest productRequest) {
-        if (!markProcessed(productRequest)) {
+        if (idempotencyChecker.isAlreadyProcessed(productRequest.getId(), MessageType.INVENTORY_COMPENSATE)) {
+            log.info("DB 재고 복구가 이미 끝난 메시지입니다. outboxId : [{}], orderId : [{}], sagaId : [{}]",
+                    productRequest.getId(), productRequest.getOrderId(), productRequest.getSagaId());
             return;
         }
 
@@ -98,27 +98,14 @@ public class InventoryService {
 
     @Transactional
     public void cancelReservation(ProductRequest productRequest) {
-        if (!markProcessed(productRequest)) {
+        if (idempotencyChecker.isAlreadyProcessed(productRequest.getId(), MessageType.INVENTORY_COMPENSATE)) {
+            log.info("DB 재고 복구가 이미 끝난 메시지입니다. outboxId : [{}], orderId : [{}], sagaId : [{}]",
+                    productRequest.getId(), productRequest.getOrderId(), productRequest.getSagaId());
             return;
         }
 
         orderApprovalRepository.findByOrderId(productRequest.getOrderId())
                 .ifPresent(OrderApproval::cancel);
-    }
-
-    private boolean markProcessed(ProductRequest productRequest) {
-        int inserted = processedMessageRepository.insertIgnore(
-                productRequest.getId(),
-                MessageType.INVENTORY_COMPENSATE.name(),
-                ZonedDateTime.now()
-        );
-
-        if (inserted == 0) {
-            log.info("DB 재고 복구가 이미 끝난 메시지입니다. outboxId : [{}], orderId : [{}], sagaId : [{}]",
-                    productRequest.getId(), productRequest.getOrderId(), productRequest.getSagaId());
-            return false;
-        }
-        return true;
     }
 
 }

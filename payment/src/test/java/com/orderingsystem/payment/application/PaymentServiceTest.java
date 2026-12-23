@@ -27,7 +27,6 @@ import com.orderingsystem.payment.domain.repository.CreditEntryRepository;
 import com.orderingsystem.payment.domain.repository.CreditHistoryRepository;
 import com.orderingsystem.payment.domain.repository.PaymentRepository;
 import com.orderingsystem.payment.domain.repository.outbox.OrderOutboxRepository;
-import com.orderingsystem.payment.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.payment.domain.service.PaymentValidateAndCancelService;
 import com.orderingsystem.payment.domain.service.PaymentValidateAndInitiateService;
 import java.math.BigDecimal;
@@ -69,7 +68,7 @@ class PaymentServiceTest {
     private PaymentValidateAndCancelService paymentValidateAndCancelService;
 
     @Mock
-    private ProcessedMessageRepository processedMessageRepository;
+    private IdempotencyChecker idempotencyChecker;
 
     @Mock
     private OrderOutboxRepository orderOutboxRepository;
@@ -113,7 +112,7 @@ class PaymentServiceTest {
                         .build())
         );
 
-        when(processedMessageRepository.insertIgnore(any(), any(), any())).thenReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(false);
     }
 
     private PaymentRequest paymentRequestOf(OrderStatus ignored) {

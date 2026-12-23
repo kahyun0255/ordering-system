@@ -14,9 +14,7 @@ import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
-import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -30,15 +28,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderRestaurantApprovalService {
 
     private final OrderRepository orderRepository;
-    private final ProcessedMessageRepository processedMessageRepository;
     private final PaymentOutboxHelper paymentOutboxHelper;
     private final OrderDataMapper orderDataMapper;
     private final CouponOutboxHelper couponOutboxHelper;
     private final OrderSagaRepository orderSagaRepository;
+    private final IdempotencyChecker idempotencyChecker;
 
     @Transactional
     public void approve(RestaurantOrderDecisionResponse response) {
-        if (checkAndMarkProcessed(response, MessageType.RESTAURANT_APPROVAL)) {
+        if (idempotencyChecker.isAlreadyProcessed(response.getId(), MessageType.RESTAURANT_APPROVAL)) {
             return;
         }
 
@@ -73,7 +71,7 @@ public class OrderRestaurantApprovalService {
     @Transactional
     public void rejecting(RestaurantOrderDecisionResponse response) {
         log.info("레스토랑 주문 거절 처리 시작. Order Id : {}", response.getOrderId());
-        if (checkAndMarkProcessed(response, MessageType.RESTAURANT_REJECT)) {
+        if (idempotencyChecker.isAlreadyProcessed(response.getId(), MessageType.RESTAURANT_REJECT)) {
             return;
         }
 
@@ -115,8 +113,7 @@ public class OrderRestaurantApprovalService {
         log.info("환불 완료 응답 수신. 주문 거절 reject 시작. OrderId : [{}], SagaId : [{}]",
                 response.getOrderId(), response.getSagaId());
 
-        if (checkAndMarkProcessed(response.getId(), response.getOrderId(), response.getSagaId(),
-                MessageType.PAYMENT_ROLLBACK)) {
+        if (idempotencyChecker.isAlreadyProcessed(response.getId(), MessageType.PAYMENT_ROLLBACK)) {
             return;
         }
 
@@ -152,27 +149,6 @@ public class OrderRestaurantApprovalService {
         orderSaga.updateRestaurantStatus(SagaStatus.COMPENSATED);
 
         log.info("주문 reject 처리 완료. Order Id : [{}], Saga Id : [{}]", response.getOrderId(), response.getSagaId());
-    }
-
-    private boolean checkAndMarkProcessed(RestaurantOrderDecisionResponse restaurantOrderDecisionResponse,
-                                          MessageType messageType) {
-        return checkAndMarkProcessed(restaurantOrderDecisionResponse.getId(),
-                restaurantOrderDecisionResponse.getOrderId(), restaurantOrderDecisionResponse.getSagaId(), messageType);
-    }
-
-    private boolean checkAndMarkProcessed(UUID messageId, UUID orderId, UUID sagaId, MessageType messageType) {
-        int inserted = processedMessageRepository.insertIgnore(
-                messageId,
-                messageType.name(),
-                ZonedDateTime.now()
-        );
-
-        if (inserted == 0) {
-            log.info("이미 {} 메시지가 처리되었습니다. Order Id : {}, Saga Id : {}", messageType, orderId, sagaId);
-            return true;
-        }
-
-        return false;
     }
 
     private boolean isCancelInProgress(Order order) {

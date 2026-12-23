@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
@@ -17,8 +16,6 @@ import com.orderingsystem.restaurant.domain.exception.RestaurantNotFoundExceptio
 import com.orderingsystem.restaurant.domain.model.OrderApproval;
 import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
-import com.orderingsystem.restaurant.domain.repository.outbox.ProcessedMessageRepository;
-import java.time.ZonedDateTime;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -44,7 +41,7 @@ class InventoryServiceCancelTest {
     private OrderOutboxHelper orderOutboxHelper;
 
     @Mock
-    private ProcessedMessageRepository processedMessageRepository;
+    private IdempotencyChecker idempotencyChecker;
 
     @InjectMocks
     private InventoryService inventoryService;
@@ -100,8 +97,7 @@ class InventoryServiceCancelTest {
     @Test
     void shouldSkipDbRestore_whenMessageIsAlreadyProcessed() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(productRequest.getId()),
-                eq(MessageType.INVENTORY_COMPENSATE.name()), any(ZonedDateTime.class))).willReturn(0);
+        given(idempotencyChecker.isAlreadyProcessed(productRequest.getId(), MessageType.INVENTORY_COMPENSATE)).willReturn(true);
 
         //when
         inventoryService.cancel(new HashMap<>(), productRequest);
@@ -143,8 +139,7 @@ class InventoryServiceCancelTest {
     @Test
     void shouldSkipCancelReservation_whenMessageIsAlreadyProcessed() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(productRequest.getId()),
-                eq(MessageType.INVENTORY_COMPENSATE.name()), any(ZonedDateTime.class))).willReturn(0);
+        given(idempotencyChecker.isAlreadyProcessed(productRequest.getId(), MessageType.INVENTORY_COMPENSATE)).willReturn(true);
 
         //when
         inventoryService.cancelReservation(productRequest);
@@ -154,8 +149,7 @@ class InventoryServiceCancelTest {
     }
 
     private void givenFirstReceivedMessage() {
-        given(processedMessageRepository.insertIgnore(eq(productRequest.getId()),
-                eq(MessageType.INVENTORY_COMPENSATE.name()), any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(productRequest.getId(), MessageType.INVENTORY_COMPENSATE)).willReturn(false);
     }
 
     private OrderApproval acceptedOrderApproval() {

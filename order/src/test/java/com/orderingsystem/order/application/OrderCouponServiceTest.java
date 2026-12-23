@@ -21,7 +21,6 @@ import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.util.List;
 import java.util.Optional;
@@ -43,7 +42,7 @@ class OrderCouponServiceTest {
     private OrderRepository orderRepository;
 
     @Mock
-    private ProcessedMessageRepository processedMessageRepository;
+    private IdempotencyChecker idempotencyChecker;
 
     @Mock
     private RestaurantAcceptOutboxHelper restaurantAcceptOutboxHelper;
@@ -72,7 +71,7 @@ class OrderCouponServiceTest {
         order.pay();
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
-        given(processedMessageRepository.insertIgnore(any(), any(), any())).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(false);
 
         RestaurantAcceptEventPayload payload = RestaurantAcceptEventPayload.builder().build();
         given(orderDataMapper.orderToRestaurantAcceptEventPayload(order, sagaId)).willReturn(payload);
@@ -104,7 +103,7 @@ class OrderCouponServiceTest {
         Order order = createOrder(OrderStatus.PENDING);
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
-        given(processedMessageRepository.insertIgnore(any(), any(), any())).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(false);
 
         //when
         orderCouponService.process(couponResponse);
@@ -161,7 +160,7 @@ class OrderCouponServiceTest {
         orderCouponService.process(couponResponse);
 
         //then
-        then(processedMessageRepository).should(never()).insertIgnore(any(), any(), any());
+        then(idempotencyChecker).should(never()).isAlreadyProcessed(any(), any());
         then(restaurantAcceptOutboxHelper).should(never()).saveRestaurantAcceptOutboxMessage(any(), any(), any(), any());
         assertThat(orderSaga.getCouponStatus()).isEqualTo(SagaStatus.STARTED);
     }
@@ -176,7 +175,7 @@ class OrderCouponServiceTest {
 
         Order order = createOrder(OrderStatus.PAID);
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
-        given(processedMessageRepository.insertIgnore(any(), any(), any())).willReturn(0);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(true);
 
         //when
         orderCouponService.process(couponResponse);
@@ -213,7 +212,7 @@ class OrderCouponServiceTest {
         Order order = createOrder(OrderStatus.PENDING);
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
-        given(processedMessageRepository.insertIgnore(any(), any(), any())).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(false);
 
         given(orderDataMapper.orderToPaymentRollbackEventPayload(any(), any())).willReturn(
                 mock(OrderPaymentEventPayload.class));
@@ -243,7 +242,7 @@ class OrderCouponServiceTest {
         Order order = createOrder(OrderStatus.CANCELLED);
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
-        given(processedMessageRepository.insertIgnore(any(), any(), any())).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(false);
 
         //when
         orderCouponService.rollback(couponResponse);
@@ -282,7 +281,7 @@ class OrderCouponServiceTest {
         Order order = createOrder(OrderStatus.PAID);
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
-        given(processedMessageRepository.insertIgnore(any(), any(), any())).willReturn(0);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(true);
 
         //when
         orderCouponService.rollback(couponResponse);
@@ -304,7 +303,7 @@ class OrderCouponServiceTest {
         Order order = createOrder(OrderStatus.CANCELLING);
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
-        given(processedMessageRepository.insertIgnore(any(), any(), any())).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(false);
 
         //when
         orderCouponService.rollback(couponResponse);

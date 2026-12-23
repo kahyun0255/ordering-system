@@ -7,16 +7,13 @@ import com.orderingsystem.order.application.dto.response.RestaurantOrderDecision
 import com.orderingsystem.order.application.exception.OrderApplicationException;
 import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
-import com.orderingsystem.order.application.outbox.restaurant.RestaurantAcceptOutboxHelper;
 import com.orderingsystem.order.domain.event.OrderCancelledEvent;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
-import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -30,18 +27,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDecisionResponse> {
 
     private final OrderRepository orderRepository;
-    private final RestaurantAcceptOutboxHelper restaurantAcceptOutboxHelper;
     private final PaymentOutboxHelper paymentOutboxHelper;
     private final OrderDataMapper orderDataMapper;
-    private final ProcessedMessageRepository processedMessageRepository;
     private final OrderSagaRepository orderSagaRepository;
+    private final IdempotencyChecker idempotencyChecker;
 
     @Override
     @Transactional
     public void process(RestaurantOrderDecisionResponse restaurantOrderDecisionResponse) {
         log.info("주문 접수 처리 중. Order Id : {}", restaurantOrderDecisionResponse.getOrderId());
 
-        if (checkAndMarkProcessed(restaurantOrderDecisionResponse, MessageType.RESTAURANT_ACCEPT)) {
+        if (idempotencyChecker.isAlreadyProcessed(restaurantOrderDecisionResponse.getId(), MessageType.RESTAURANT_ACCEPT)) {
             return;
         }
 
@@ -81,7 +77,7 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
     public void rollback(RestaurantOrderDecisionResponse restaurantOrderDecisionResponse) {
         log.info("주문 접수 거절 처리 중. Order Id : {}", restaurantOrderDecisionResponse.getOrderId());
 
-        if (checkAndMarkProcessed(restaurantOrderDecisionResponse, MessageType.RESTAURANT_DECLINE)) {
+        if (idempotencyChecker.isAlreadyProcessed(restaurantOrderDecisionResponse.getId(), MessageType.RESTAURANT_DECLINE)) {
             return;
         }
 
@@ -124,25 +120,6 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
         log.info("레스토랑 접수 실패로 인해 주문 ID: {} 의 주문을 취소 처리했습니다. failureMessages : {}",
                 restaurantOrderDecisionResponse.getOrderId(),
                 String.join(",", restaurantOrderDecisionResponse.getFailureMessages()));
-    }
-
-    private boolean checkAndMarkProcessed(RestaurantOrderDecisionResponse restaurantOrderDecisionResponse,
-                                          MessageType messageType) {
-        int inserted = processedMessageRepository.insertIgnore(
-                restaurantOrderDecisionResponse.getId(),
-                messageType.name(),
-                ZonedDateTime.now()
-        );
-
-        if (inserted == 0) {
-            log.info("이미 {} 메시지가 처리되었습니다. Order Id : {}, Saga Id : {}",
-                    messageType,
-                    restaurantOrderDecisionResponse.getOrderId(),
-                    restaurantOrderDecisionResponse.getSagaId());
-            return true;
-        }
-
-        return false;
     }
 
     private void acceptOrder(Order order) {
