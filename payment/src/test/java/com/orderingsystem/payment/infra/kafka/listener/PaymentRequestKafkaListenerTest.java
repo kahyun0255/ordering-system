@@ -1,5 +1,6 @@
 package com.orderingsystem.payment.infra.kafka.listener;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -18,7 +19,10 @@ import com.orderingsystem.payment.application.dto.request.PaymentRequest;
 import com.orderingsystem.payment.application.exception.PaymentApplicationException;
 import com.orderingsystem.payment.infra.kafka.message.PaymentRequestDebeziumMessage;
 import com.orderingsystem.payment.infra.kafka.message.PaymentRequestMessage;
+import com.orderingsystem.persistence.MySqlErrorCodes;
+import com.orderingsystem.persistence.SqlStates;
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -29,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 
 @ExtendWith(MockitoExtension.class)
@@ -101,19 +106,6 @@ class PaymentRequestKafkaListenerTest {
         then(paymentService).shouldHaveNoInteractions();
     }
 
-    private PaymentRequestMessage rollbackRequestMessage() {
-        return PaymentRequestMessage.builder()
-                .id(UUID.randomUUID())
-                .sagaId(UUID.randomUUID())
-                .orderId(UUID.randomUUID())
-                .customerId(UUID.randomUUID())
-                .price(new BigDecimal("25.00"))
-                .createdAt(OffsetDateTime.now())
-                .paymentOrderStatus(PaymentOrderStatus.CANCELLED)
-                .failureMessage(List.of())
-                .build();
-    }
-
     @Test
     @DisplayName("결제 취소 중 낙관적 락 충돌이 나면 예외를 삼키지 않고 PaymentApplicationException으로 감싸 던진다")
     void shouldThrowPaymentApplicationException_whenOptimisticLockingFailureOccurs() {
@@ -140,6 +132,48 @@ class PaymentRequestKafkaListenerTest {
                 .isInstanceOf(PaymentApplicationException.class)
                 .hasCauseInstanceOf(JsonProcessingException.class);
         then(paymentService).shouldHaveNoInteractions();
+    }
+
+    @Test
+    @DisplayName("MySQL 유니크 제약 위반(23000, 1062)이 나면 이미 처리된 메시지로 보고 예외 없이 건너뛴다")
+    void shouldSkipMessage_whenMySqlDuplicateEntryOccurs() {
+        //given
+        given(after.getOrderStatus()).willReturn(OrderStatus.CANCELLING.name());
+        willThrow(new DataIntegrityViolationException("duplicate key",
+                new SQLException("Duplicate entry", SqlStates.INTEGRITY_CONSTRAINT_VIOLATION,
+                        MySqlErrorCodes.DUPLICATE_ENTRY)))
+                .given(paymentService).cancelPayment(any(PaymentRequest.class), eq(OrderStatus.CANCELLING));
+
+        //when, then
+        assertThatCode(() -> paymentRequestKafkaListener.receive(MESSAGE, "key", 0, 0L))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("표준 SQLState(23505) 유니크 제약 위반이 나도 이미 처리된 메시지로 보고 예외 없이 건너뛴다")
+    void shouldSkipMessage_whenStandardUniqueViolationOccurs() {
+        //given
+        given(after.getOrderStatus()).willReturn(OrderStatus.CANCELLING.name());
+        willThrow(new DataIntegrityViolationException("duplicate key",
+                new SQLException("Unique index or primary key violation", SqlStates.UNIQUE_VIOLATION, 23505)))
+                .given(paymentService).cancelPayment(any(PaymentRequest.class), eq(OrderStatus.CANCELLING));
+
+        //when, then
+        assertThatCode(() -> paymentRequestKafkaListener.receive(MESSAGE, "key", 0, 0L))
+                .doesNotThrowAnyException();
+    }
+
+    private PaymentRequestMessage rollbackRequestMessage() {
+        return PaymentRequestMessage.builder()
+                .id(UUID.randomUUID())
+                .sagaId(UUID.randomUUID())
+                .orderId(UUID.randomUUID())
+                .customerId(UUID.randomUUID())
+                .price(new BigDecimal("25.00"))
+                .createdAt(OffsetDateTime.now())
+                .paymentOrderStatus(PaymentOrderStatus.CANCELLED)
+                .failureMessage(List.of())
+                .build();
     }
 
 }

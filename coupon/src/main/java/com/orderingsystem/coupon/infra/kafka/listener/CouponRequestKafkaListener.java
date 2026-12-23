@@ -9,7 +9,7 @@ import com.orderingsystem.coupon.domain.exception.CouponApplicationException;
 import com.orderingsystem.coupon.infra.kafka.message.CouponRequestDebeziumMessage;
 import com.orderingsystem.coupon.infra.kafka.message.CouponRequestMessage;
 import com.orderingsystem.kafka.KafkaSingleConsumer;
-import java.sql.SQLException;
+import com.orderingsystem.persistence.DuplicateKeyExceptions;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -69,17 +69,14 @@ public class CouponRequestKafkaListener implements KafkaSingleConsumer<String> {
             log.error("CouponRequestMessage Json 파싱에 실패했습니다. offset : {}", offset, e);
             throw new CouponApplicationException("CouponRequestMessage Json 파싱 실패", e);
         } catch (DataAccessException e) {
-            Throwable root = e.getRootCause();
-            if (root instanceof SQLException sqlEx && "23000".equals(sqlEx.getSQLState())
-                    && sqlEx.getErrorCode() == 1062) {
-                //NO-OP
-                log.warn("유니크 제약 위반 발생. Sql Status : {}", sqlEx.getSQLState());
+            if (DuplicateKeyExceptions.isDuplicateKey(e)) {
+                // 이미 처리된 메시지를 다시 받은 경우라 재시도하지 않고 건너뜀 (NO-OP)
+                log.warn("유니크 제약 위반 발생. 이미 처리된 메시지로 보고 건너뜁니다. offset : {}", offset);
             } else {
-                // 낙관적 락 충돌(OptimisticLockingFailureException)도 여기서 던져져 ErrorHandler가 재시도 후 DLT로 보낸다
+                // 낙관적 락 충돌(OptimisticLockingFailureException)도 여기서 던져져 ErrorHandler가 재시도 후 DLT로 보냄
                 throw new CouponApplicationException("DB 예외 발생", e);
             }
         }
     }
 
 }
-
