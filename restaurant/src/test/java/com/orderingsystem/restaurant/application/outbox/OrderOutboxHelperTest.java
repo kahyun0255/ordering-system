@@ -6,16 +6,16 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.status.OrderApprovalStatus;
+import com.orderingsystem.common.outbox.OutboxPayloadSerializationException;
+import com.orderingsystem.common.outbox.OutboxPayloadSerializer;
 import com.orderingsystem.restaurant.application.outbox.order.OrderOutboxHelper;
 import com.orderingsystem.restaurant.application.outbox.order.model.OrderEventPayload;
-import com.orderingsystem.restaurant.domain.exception.RestaurantDomainException;
 import com.orderingsystem.restaurant.domain.model.outbox.OrderOutbox;
 import com.orderingsystem.restaurant.domain.repository.outbox.OrderOutboxRepository;
 import java.time.ZonedDateTime;
@@ -41,7 +41,7 @@ class OrderOutboxHelperTest {
     private OrderOutboxHelper orderOutboxHelper;
 
     @Mock
-    private ObjectMapper objectMapper;
+    private OutboxPayloadSerializer outboxPayloadSerializer;
 
     @DisplayName("이미 저장된 Outbox 메시지가 존재하면 저장하지 않는다.")
     @Test
@@ -70,7 +70,7 @@ class OrderOutboxHelperTest {
 
     @DisplayName("OrderEventPayload 직렬화 실패 시 예외를 던진다.")
     @Test
-    void throwException_whenPayloadSerializationFails() throws JsonProcessingException {
+    void shouldThrowAndNotSave_whenPayloadSerializationFails() throws JsonProcessingException {
         //given
         OrderEventPayload payload = OrderEventPayload.builder()
                 .orderId(UUID.randomUUID().toString())
@@ -80,13 +80,16 @@ class OrderOutboxHelperTest {
                 .failureMessages(new ArrayList<>())
                 .build();
 
-        doThrow(JsonProcessingException.class).when(objectMapper).writeValueAsString(any());
+        given(outboxPayloadSerializer.serialize(any())).willThrow(
+                new OutboxPayloadSerializationException("Outbox payload 직렬화에 실패했습니다.", new RuntimeException()));
 
         //when, then
         assertThatThrownBy(() -> orderOutboxHelper.saveOrderOutboxMessage(
                 payload, OrderApprovalStatus.APPROVED, UUID.randomUUID()))
-                .isInstanceOf(RestaurantDomainException.class)
-                .hasMessageContaining("OrderEventPayload 생성에 실패했습니다");
+                .isInstanceOf(OutboxPayloadSerializationException.class)
+                .hasMessageContaining("Outbox payload 직렬화에 실패했습니다.");
+
+        then(orderOutboxRepository).should(never()).save(any());
     }
 
     @DisplayName("정해진 threshold보다 짧은 시간 동안 저장된 Outbox 메시지를 삭제한다.")
@@ -94,7 +97,7 @@ class OrderOutboxHelperTest {
     void shouldDeleteOutboxMessagesStoredShorterThanThreshold() {
         // given
         ZonedDateTime threshold = ZonedDateTime.now().minusDays(3);
-        given(orderOutboxRepository.deleteOlderThan(threshold)).willReturn(5);
+        given(orderOutboxRepository.deleteOrderThan(threshold)).willReturn(5);
 
         // when
         int deleted = orderOutboxHelper.deleteOlderThan(threshold);

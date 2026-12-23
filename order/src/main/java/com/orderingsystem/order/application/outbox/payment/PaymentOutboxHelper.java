@@ -2,41 +2,47 @@ package com.orderingsystem.order.application.outbox.payment;
 
 import static com.orderingsystem.common.saga.SagaConstants.ORDER_SAGA_NAME;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.status.OrderStatus;
+import com.orderingsystem.common.outbox.OutboxHelperSupport;
+import com.orderingsystem.common.outbox.OutboxPayloadSerializer;
+import com.orderingsystem.common.outbox.OutboxRepository;
 import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.order.application.outbox.payment.model.OrderPaymentEventPayload;
-import com.orderingsystem.order.domain.exception.OrderDomainException;
 import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
 import com.orderingsystem.order.domain.repository.outbox.PaymentOutboxRepository;
-import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-@RequiredArgsConstructor
-@Slf4j
-public class PaymentOutboxHelper {
+public class PaymentOutboxHelper extends OutboxHelperSupport<PaymentOutbox> {
 
     private final PaymentOutboxRepository paymentOutboxRepository;
-    private final ObjectMapper objectMapper;
 
-    @Transactional
-    public void save(PaymentOutbox paymentOutbox) {
-        if (!paymentOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME,
-                paymentOutbox.getSagaId(), paymentOutbox.getSagaStatus())) {
-            paymentOutboxRepository.save(paymentOutbox);
-            log.info("Order PaymentOutbox 저장했습니다. Outbox Id : {}", paymentOutbox.getId());
-        } else {
-            log.warn("이미 저장된 Order PaymentOutbox가 존재합니다. Saga Id : {}, Type : {} OrderStatus : {}",
-                    paymentOutbox.getSagaId(), paymentOutbox.getType(), paymentOutbox.getOrderStatus());
-        }
+    public PaymentOutboxHelper(OutboxRepository<PaymentOutbox> outboxRepository,
+                               OutboxPayloadSerializer outboxPayloadSerializer,
+                               PaymentOutboxRepository paymentOutboxRepository) {
+        super(outboxRepository, outboxPayloadSerializer);
+        this.paymentOutboxRepository = paymentOutboxRepository;
+    }
+
+    @Override
+    public String getOutboxName() {
+        return "Order PaymentOutbox";
+    }
+
+    @Override
+    protected boolean isAlreadySaved(PaymentOutbox outbox) {
+        return paymentOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME, outbox.getSagaId(),
+                outbox.getSagaStatus());
+    }
+
+    @Override
+    protected String describeKey(PaymentOutbox outbox) {
+        return "Saga Id : " + outbox.getSagaId() + ", Saga Status : " + outbox.getSagaStatus() + ", Order Status : "
+                + outbox.getOrderStatus();
     }
 
     @Transactional
@@ -53,25 +59,10 @@ public class PaymentOutboxHelper {
                 .build());
     }
 
-    private String createPayload(OrderPaymentEventPayload orderPaymentEventPayload) {
-        try {
-            return objectMapper.writeValueAsString(orderPaymentEventPayload);
-        } catch (JsonProcessingException e) {
-            log.error("OrderPaymentEventPayload 생성에 실패했습니다. Order Id : {}", orderPaymentEventPayload.getOrderId());
-            throw new OrderDomainException(
-                    "OrderPaymentEventPayload 생성에 실패했습니다. Order Id : " + orderPaymentEventPayload.getOrderId());
-        }
-    }
-
     @Transactional
     public Optional<PaymentOutbox> getPaymentOutboxBySagaIdAndSagaStatus(UUID sagaId, SagaStatus... sagaStatus) {
         return paymentOutboxRepository.findByTypeAndSagaIdAndSagaStatusIn(ORDER_SAGA_NAME, sagaId,
                 Arrays.asList(sagaStatus));
-    }
-
-    @Transactional
-    public int deleteOlderThan(ZonedDateTime threshold) {
-        return paymentOutboxRepository.deleteOlderThan(threshold);
     }
 
 }

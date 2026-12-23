@@ -1,5 +1,6 @@
 package com.orderingsystem.order.application;
 
+import static com.orderingsystem.common.saga.SagaConstants.INVENTORY_COMPENSATE;
 import static com.orderingsystem.common.saga.SagaConstants.ORDER_SAGA_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -10,9 +11,7 @@ import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.order.application.dto.response.PaymentResponse;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.OrderItem;
-import com.orderingsystem.order.domain.model.outbox.CouponOutbox;
 import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
-import com.orderingsystem.order.domain.model.outbox.ProductOutbox;
 import com.orderingsystem.order.domain.model.outbox.RestaurantAcceptOutbox;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.CouponOutboxRepository;
@@ -213,13 +212,8 @@ class OrderPaymentServiceRollbackTest {
         assertThat(order).isPresent();
         assertThat(order.get().getOrderStatus()).isEqualTo(OrderStatus.CANCELLED);
 
-        Optional<CouponOutbox> couponOutbox = couponOutboxRepository.findBySagaIdAndSagaStatus(sagaId,
-                SagaStatus.COMPENSATED);
-        assertThat(couponOutbox).isPresent();
-
-        Optional<ProductOutbox> productOutbox = productOutboxRepository.findBySagaIdAndSagaStatus(sagaId,
-                SagaStatus.COMPENSATED);
-        assertThat(productOutbox).isPresent();
+        assertThat(couponOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME, sagaId, SagaStatus.COMPENSATED)).isTrue();
+        assertThat(productOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(INVENTORY_COMPENSATE, sagaId, SagaStatus.COMPENSATED)).isTrue();
     }
 
     @DisplayName("결제 상태가 FAILED이면 SagaStatus는 STARTED 또는 PROCESSING인 PaymentOutbox를 찾아야 한다")
@@ -284,7 +278,8 @@ class OrderPaymentServiceRollbackTest {
                 paymentOutboxRepository.findById(cancelRequestOutbox.getId()).orElseThrow().getSagaStatus()).isEqualTo(
                 SagaStatus.COMPENSATING);
 
-        assertThat(productOutboxRepository.findBySagaIdAndSagaStatus(sagaId, SagaStatus.COMPENSATED)).isPresent();
+        assertThat(productOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(INVENTORY_COMPENSATE, sagaId,
+                SagaStatus.COMPENSATED)).isTrue();
     }
 
     @DisplayName("쿠폰 사용 실패로 같은 sagaId에 STARTED, FAILED PaymentOutbox가 함께 있으면, 주문을 취소하고 쿠폰 복구와 재고 해제 Outbox를 저장한다.")
@@ -307,8 +302,10 @@ class OrderPaymentServiceRollbackTest {
 
         assertThat(paymentOutboxRepository.findById(originalOutbox.getId()).orElseThrow().getSagaStatus()).isEqualTo(
                 SagaStatus.COMPENSATED);
-        assertThat(couponOutboxRepository.findBySagaIdAndSagaStatus(sagaId, SagaStatus.COMPENSATED)).isPresent();
-        assertThat(productOutboxRepository.findBySagaIdAndSagaStatus(sagaId, SagaStatus.COMPENSATED)).isPresent();
+        assertThat(productOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(INVENTORY_COMPENSATE, sagaId,
+                SagaStatus.COMPENSATED)).isTrue();
+        assertThat(couponOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME, sagaId,
+                SagaStatus.COMPENSATED)).isTrue();
     }
 
     @DisplayName("고객 취소로 COMPENSATING PaymentOutbox만 있으면, 그 Outbox로 주문을 취소하고 COMPENSATED로 바꾼다.")
@@ -348,7 +345,8 @@ class OrderPaymentServiceRollbackTest {
         //then
         Order order = orderRepository.findById(orderId).orElseThrow();
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
-        assertThat(productOutboxRepository.findBySagaIdAndSagaStatus(sagaId, SagaStatus.COMPENSATED)).isEmpty();
+        assertThat(productOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(INVENTORY_COMPENSATE, sagaId,
+                SagaStatus.COMPENSATED)).isFalse();
     }
 
     private void saveOrder(OrderStatus orderStatus) {

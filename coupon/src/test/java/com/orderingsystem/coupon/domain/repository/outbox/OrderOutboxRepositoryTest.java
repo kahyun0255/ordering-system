@@ -30,7 +30,7 @@ class OrderOutboxRepositoryTest {
         orderOutboxRepository.saveAllAndFlush(List.of(oldOutbox, recentOutbox));
 
         //when
-        int deleted = orderOutboxRepository.deleteOlderThan(ZonedDateTime.now().minusDays(3));
+        int deleted = orderOutboxRepository.deleteOrderThan(ZonedDateTime.now().minusDays(3));
 
         //then
         assertThat(deleted).isEqualTo(1);

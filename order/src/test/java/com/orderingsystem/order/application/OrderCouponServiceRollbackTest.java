@@ -1,5 +1,6 @@
 package com.orderingsystem.order.application;
 
+import static com.orderingsystem.common.saga.SagaConstants.INVENTORY_COMPENSATE;
 import static com.orderingsystem.common.saga.SagaConstants.ORDER_SAGA_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -140,7 +141,8 @@ class OrderCouponServiceRollbackTest {
 
         assertThat(paymentOutboxRepository.findById(originalPaymentOutbox.getId()).orElseThrow().getSagaStatus())
                 .isEqualTo(SagaStatus.COMPENSATED);
-        assertThat(productOutboxRepository.findBySagaIdAndSagaStatus(sagaId, SagaStatus.COMPENSATED)).isPresent();
+        assertThat(productOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(INVENTORY_COMPENSATE, sagaId,
+                SagaStatus.COMPENSATED)).isTrue();
     }
 
     @DisplayName("CouponOutbox가 이미 FAILED로 처리되었으면, 같은 쿠폰 실패 응답을 다시 받아도 주문 상태를 바꾸지 않고 결제 취소 요청도 저장하지 않는다.")

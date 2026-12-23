@@ -2,37 +2,42 @@ package com.orderingsystem.payment.application.outbox;
 
 import static com.orderingsystem.common.saga.SagaConstants.ORDER_SAGA_NAME;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.status.PaymentStatus;
+import com.orderingsystem.common.outbox.OutboxHelperSupport;
+import com.orderingsystem.common.outbox.OutboxPayloadSerializer;
 import com.orderingsystem.payment.application.outbox.model.OrderEventPayload;
-import com.orderingsystem.payment.domain.exception.PaymentDomainException;
 import com.orderingsystem.payment.domain.model.outbox.OrderOutbox;
 import com.orderingsystem.payment.domain.repository.outbox.OrderOutboxRepository;
 import java.time.ZonedDateTime;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-@Slf4j
-@RequiredArgsConstructor
-public class OrderOutboxHelper {
-    private final OrderOutboxRepository orderOutboxRepository;
-    private final ObjectMapper objectMapper;
+public class OrderOutboxHelper extends OutboxHelperSupport<OrderOutbox> {
 
-    @Transactional
-    public void save(OrderOutbox orderOutbox) {
-        if (!orderOutboxRepository.existsByTypeAndSagaIdAndPaymentStatus(ORDER_SAGA_NAME,
-                orderOutbox.getSagaId(), orderOutbox.getPaymentStatus())) {
-            orderOutboxRepository.save(orderOutbox);
-            log.info("Payment OrderOutbox 저장했습니다. Outbox Id : {}", orderOutbox.getId());
-        } else {
-            log.warn("이미 저장된 Payment OrderOutbox가 존재합니다. Saga Id : {}, Type : {}, PaymentStatus : {}",
-                    orderOutbox.getSagaId(), orderOutbox.getType(), orderOutbox.getPaymentStatus());
-        }
+    private final OrderOutboxRepository orderOutboxRepository;
+
+    public OrderOutboxHelper(OrderOutboxRepository orderOutboxRepository,
+                             OutboxPayloadSerializer outboxPayloadSerializer) {
+        super(orderOutboxRepository, outboxPayloadSerializer);
+        this.orderOutboxRepository = orderOutboxRepository;
+    }
+
+    @Override
+    public String getOutboxName() {
+        return "Payment OrderOutbox";
+    }
+
+    @Override
+    protected boolean isAlreadySaved(OrderOutbox outbox) {
+        return orderOutboxRepository.existsByTypeAndSagaIdAndPaymentStatus(ORDER_SAGA_NAME, outbox.getSagaId(),
+                outbox.getPaymentStatus());
+    }
+
+    @Override
+    protected String describeKey(OrderOutbox outbox) {
+        return "Saga Id : " + outbox.getSagaId() + ", Payment Status : " + outbox.getPaymentStatus();
     }
 
     @Transactional
@@ -48,18 +53,4 @@ public class OrderOutboxHelper {
                 .build());
     }
 
-    private String createPayload(OrderEventPayload orderEventPayload) {
-        try {
-            return objectMapper.writeValueAsString(orderEventPayload);
-        } catch (JsonProcessingException e) {
-            log.error("OrderEventPayload 생성에 실패했습니다. Order Id : {}", orderEventPayload.getOrderId());
-            throw new PaymentDomainException(
-                    "OrderEventPayload 생성에 실패했습니다. Order Id : " + orderEventPayload.getOrderId());
-        }
-    }
-
-    @Transactional
-    public int deleteOlderThan(ZonedDateTime threshold) {
-        return orderOutboxRepository.deleteOlderThan(threshold);
-    }
 }

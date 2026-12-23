@@ -5,15 +5,14 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderingsystem.common.domain.status.PaymentStatus;
+import com.orderingsystem.common.outbox.OutboxPayloadSerializationException;
+import com.orderingsystem.common.outbox.OutboxPayloadSerializer;
 import com.orderingsystem.payment.application.outbox.model.OrderEventPayload;
-import com.orderingsystem.payment.domain.exception.PaymentDomainException;
 import com.orderingsystem.payment.domain.model.outbox.OrderOutbox;
 import com.orderingsystem.payment.domain.repository.outbox.OrderOutboxRepository;
 import java.time.ZonedDateTime;
@@ -36,7 +35,7 @@ class OrderOutboxHelperTest {
     private OrderOutboxHelper orderOutboxHelper;
 
     @Mock
-    private ObjectMapper objectMapper;
+    private OutboxPayloadSerializer outboxPayloadSerializer;
 
     @DisplayName("이미 저장된 Outbox 메시지가 존재하면 저장하지 않는다.")
     @Test
@@ -63,9 +62,9 @@ class OrderOutboxHelperTest {
         verify(orderOutboxRepository, never()).save(any());
     }
 
-    @DisplayName("OrderEventPayload 직렬화 실패 시 예외를 던진다.")
+    @DisplayName("payload 직렬화에 실패하면 예외를 그대로 던지고 저장하지 않는다.")
     @Test
-    void throwException_whenPayloadSerializationFails() throws JsonProcessingException {
+    void shouldThrowAndNotSave_whenPayloadSerializationFails() {
         //given
         OrderEventPayload payload = OrderEventPayload.builder()
                 .paymentId(UUID.randomUUID().toString())
@@ -74,13 +73,15 @@ class OrderOutboxHelperTest {
                 .sagaId(UUID.randomUUID().toString())
                 .build();
 
-        doThrow(JsonProcessingException.class).when(objectMapper).writeValueAsString(any());
+        given(outboxPayloadSerializer.serialize(any())).willThrow(
+                new OutboxPayloadSerializationException("Outbox payload 직렬화에 실패했습니다.", new RuntimeException()));
 
         //when, then
         assertThatThrownBy(() -> orderOutboxHelper.saveOrderOutboxMessage(
                 payload, PaymentStatus.COMPLETED, UUID.randomUUID()))
-                .isInstanceOf(PaymentDomainException.class)
-                .hasMessageContaining("OrderEventPayload 생성에 실패했습니다");
+                .isInstanceOf(OutboxPayloadSerializationException.class);
+
+        then(orderOutboxRepository).should(never()).save(any());
     }
 
 }
