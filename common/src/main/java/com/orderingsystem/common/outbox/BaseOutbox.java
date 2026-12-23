@@ -35,10 +35,6 @@ public abstract class BaseOutbox {
     @Version
     private Long version;
 
-    public void updateProcessedAt(ZonedDateTime processedAt) {
-        this.processedAt = processedAt;
-    }
-
     @Override
     public boolean equals(Object o) {
         if (this == o) {

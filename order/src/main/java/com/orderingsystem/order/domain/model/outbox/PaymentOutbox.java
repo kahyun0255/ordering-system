@@ -25,12 +25,4 @@ public class PaymentOutbox extends SagaOutbox {
     @Enumerated(EnumType.STRING)
     private SagaStatus sagaStatus;
 
-    public void updateOrderStatus(OrderStatus orderStatus) {
-        this.orderStatus = orderStatus;
-    }
-
-    public void updateSagaStatus(SagaStatus sagaStatus) {
-        this.sagaStatus = sagaStatus;
-    }
-
 }

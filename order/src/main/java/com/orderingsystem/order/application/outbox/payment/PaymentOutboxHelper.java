@@ -10,8 +10,6 @@ import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.order.application.outbox.payment.model.OrderPaymentEventPayload;
 import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
 import com.orderingsystem.order.domain.repository.outbox.PaymentOutboxRepository;
-import java.util.Arrays;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,12 +55,6 @@ public class PaymentOutboxHelper extends OutboxHelperSupport<PaymentOutbox> {
                 .orderStatus(orderStatus)
                 .sagaStatus(sagaStatus)
                 .build());
-    }
-
-    @Transactional
-    public Optional<PaymentOutbox> getPaymentOutboxBySagaIdAndSagaStatus(UUID sagaId, SagaStatus... sagaStatus) {
-        return paymentOutboxRepository.findByTypeAndSagaIdAndSagaStatusIn(ORDER_SAGA_NAME, sagaId,
-                Arrays.asList(sagaStatus));
     }
 
 }

@@ -5,15 +5,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.orderingsystem.common.domain.Money;
 import com.orderingsystem.common.domain.status.OrderStatus;
+import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.common.exception.AccessDeniedException;
 import com.orderingsystem.order.domain.exception.OrderDomainException;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Customer;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.OrderItem;
+import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.CustomerRepository;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.PaymentOutboxRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -52,6 +56,9 @@ class OrderFacadeCancelOrderTest {
     @Autowired
     private PaymentOutboxRepository paymentOutboxRepository;
 
+    @Autowired
+    private OrderSagaRepository orderSagaRepository;
+
     private final UUID customerId = UUID.randomUUID();
 
     @BeforeEach
@@ -67,6 +74,7 @@ class OrderFacadeCancelOrderTest {
         orderRepository.deleteAllInBatch();
         customerRepository.deleteAllInBatch();
         paymentOutboxRepository.deleteAllInBatch();
+        orderSagaRepository.deleteAllInBatch();
     }
 
     @DisplayName("주문을 한 유저가 주문 취소를 요청하면 PENDING, PAID, ACCEPTED 상태라면 주문 취소를 접수한다.")
@@ -92,6 +100,9 @@ class OrderFacadeCancelOrderTest {
 
         orderRepository.save(order);
 
+        UUID sagaId = UUID.randomUUID();
+        orderSagaRepository.save(OrderSaga.start(sagaId, order.getId(), false));
+
         //when
         orderFacade.cancelOrder(order.getTrackingId(), customerId);
 
@@ -100,7 +111,14 @@ class OrderFacadeCancelOrderTest {
         assertThat(afterOrder).isPresent();
         assertThat(afterOrder.get().getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
 
-        assertThat(paymentOutboxRepository.count()).isOne();
+        assertThat(orderSagaRepository.findById(sagaId).orElseThrow().getPaymentStatus())
+                .isEqualTo(SagaStatus.COMPENSATING);
+
+        // 새 sagaId를 만들지 않고 원래 사가의 sagaId로 결제 취소를 요청한다
+        List<PaymentOutbox> paymentOutboxes = paymentOutboxRepository.findAll();
+        assertThat(paymentOutboxes).hasSize(1);
+        assertThat(paymentOutboxes.get(0).getSagaId()).isEqualTo(sagaId);
+        assertThat(paymentOutboxes.get(0).getSagaStatus()).isEqualTo(SagaStatus.COMPENSATING);
     }
 
     private static Stream<Arguments> provideCancellableOrderStatuses() {

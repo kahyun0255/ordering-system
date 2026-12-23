@@ -21,8 +21,4 @@ public class ProductOutbox extends SagaOutbox {
     @Enumerated(EnumType.STRING)
     private SagaStatus sagaStatus;
 
-    public void updateSagaStatus(SagaStatus sagaStatus) {
-        this.sagaStatus = sagaStatus;
-    }
-
 }

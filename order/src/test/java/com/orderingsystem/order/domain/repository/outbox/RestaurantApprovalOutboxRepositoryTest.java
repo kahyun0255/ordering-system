@@ -24,25 +24,6 @@ class restaurantAcceptOutboxRepositoryTest {
 
     private final String type = "ORDER_SAGA";
 
-    @DisplayName("Type, SagaId, SagaStatus 조건에 맞는 RestaurantAcceptOutbox 객체들을 조회한다.")
-    @Test
-    void findByTypeAndSagaIdAndSagaStatusIn() {
-        //given
-        UUID sagaId = UUID.randomUUID();
-        RestaurantAcceptOutbox RestaurantAcceptOutbox1 = getRestaurantAcceptOutbox(sagaId, SagaStatus.STARTED);
-        RestaurantAcceptOutbox RestaurantAcceptOutbox2 = getRestaurantAcceptOutbox(sagaId, SagaStatus.SUCCEEDED);
-
-        restaurantAcceptOutboxRepository.saveAll(List.of(RestaurantAcceptOutbox1, RestaurantAcceptOutbox2));
-
-        //when
-        Optional<RestaurantAcceptOutbox> result = restaurantAcceptOutboxRepository.findByTypeAndSagaIdAndSagaStatus(
-                type, sagaId, SagaStatus.STARTED);
-
-        //then
-        assertThat(result).isPresent();
-        assertThat(result.get().getSagaStatus()).isEqualTo(SagaStatus.STARTED);
-    }
-
     @DisplayName("조건에 맞는 RestaurantAcceptOutbox가 존재하면 True를 반환한다.")
     @Test
     void existsByTypeAndSagaIdAndSagaStatusAndOutboxStatus_True() {

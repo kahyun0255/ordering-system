@@ -17,7 +17,6 @@ public interface RestaurantRepository extends JpaRepository<Restaurant, UUID> {
     @Query("""
                 SELECT 
                     r.restaurantId AS restaurantId,
-                    r.name AS restaurantName,
                     r.status AS restaurantStaus,
                     p.productId AS productId,
                     p.name AS productName,

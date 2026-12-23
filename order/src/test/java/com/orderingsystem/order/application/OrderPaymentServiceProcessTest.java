@@ -1,6 +1,5 @@
 package com.orderingsystem.order.application;
 
-import static com.orderingsystem.common.saga.SagaConstants.ORDER_SAGA_NAME;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -12,15 +11,13 @@ import com.orderingsystem.order.application.dto.response.PaymentResponse;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.OrderItem;
-import com.orderingsystem.order.domain.model.outbox.CouponOutbox;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
-import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
 import com.orderingsystem.order.domain.model.outbox.ProcessedMessage;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.CouponOutboxRepository;
-import com.orderingsystem.order.domain.repository.outbox.PaymentOutboxRepository;
 import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.outbox.RestaurantAcceptOutboxRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -28,7 +25,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,16 +44,13 @@ class OrderPaymentServiceProcessTest {
     private OrderRepository orderRepository;
 
     @Autowired
-    private PaymentOutboxRepository paymentOutboxRepository;
-
-    @Autowired
-    private CouponOutboxRepository couponOutboxRepository;
-
-    @Autowired
     private ProcessedMessageRepository processedMessageRepository;
 
     @Autowired
     private RestaurantAcceptOutboxRepository restaurantAcceptOutboxRepository;
+
+    @Autowired
+    private OrderSagaRepository orderSagaRepository;
 
     private final UUID sagaId = UUID.randomUUID();
     private final UUID paymentId = UUID.randomUUID();
@@ -66,28 +59,16 @@ class OrderPaymentServiceProcessTest {
     private final Instant createdAt = Instant.parse("2025-08-02T19:15:00Z");
     private final UUID restaurantId = UUID.randomUUID();
     private final UUID productId = UUID.randomUUID();
-    private final UUID paymentOutboxId = UUID.randomUUID();
     private final OrderItem orderItem = OrderItem.builder()
             .productId(productId)
             .build();
 
-    @BeforeEach
-    void before() {
-        paymentOutboxRepository.save(PaymentOutbox.builder()
-                .id(paymentOutboxId)
-                .sagaId(sagaId)
-                .sagaStatus(SagaStatus.STARTED)
-                .orderStatus(OrderStatus.PENDING)
-                .type(ORDER_SAGA_NAME)
-                .payload("")
-                .build());
-    }
-
-    @DisplayName("쿠폰이 없는 주문의 경우, 결제 완료 시 즉시 레스토랑 요청을 보낸다.")
+    @DisplayName("쿠폰이 없는 주문의 경우, 결제 완료 시 결제 단계를 PROCESSING으로 바꾸고 즉시 레스토랑 접수를 요청한다.")
     @Test
-    void process_success_no_coupon() {
+    void shouldRequestRestaurantAcceptImmediately_whenOrderHasNoCoupon() {
         //given
         saveOrder(OrderStatus.PENDING, null);
+        saveOrderSaga(SagaStatus.STARTED, null);
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
         //when
@@ -98,18 +79,18 @@ class OrderPaymentServiceProcessTest {
         assertThat(order).isPresent();
         assertThat(order.get().getOrderStatus()).isEqualTo(OrderStatus.PAID);
 
-        Optional<PaymentOutbox> paymentOutbox = paymentOutboxRepository.findById(paymentOutboxId);
-        assertThat(paymentOutbox).isPresent();
-        assertThat(paymentOutbox.get().getSagaStatus()).isEqualTo(SagaStatus.PROCESSING);
+        OrderSaga orderSaga = orderSagaRepository.findById(sagaId).orElseThrow();
+        assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.PROCESSING);
+        assertThat(orderSaga.getRestaurantStatus()).isEqualTo(SagaStatus.STARTED);
         assertThat(restaurantAcceptOutboxRepository.count()).isEqualTo(1);
     }
 
     @DisplayName("쿠폰이 있는 주문이지만 쿠폰 처리가 미완료인 경우, 결제만 완료하고 레스토랑 요청은 대기한다.")
     @Test
-    void process_wait_when_coupon_not_processed() {
+    void shouldWaitForCoupon_whenCouponIsNotProcessed() {
         //given
         saveOrder(OrderStatus.PENDING, List.of(1L));
-        saveCouponOutbox(SagaStatus.STARTED);
+        saveOrderSaga(SagaStatus.STARTED, SagaStatus.STARTED);
 
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
@@ -120,15 +101,18 @@ class OrderPaymentServiceProcessTest {
         Optional<Order> order = orderRepository.findById(orderId);
         assertThat(order.get().getOrderStatus()).isEqualTo(OrderStatus.PAID);
 
+        OrderSaga orderSaga = orderSagaRepository.findById(sagaId).orElseThrow();
+        assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.PROCESSING);
+        assertThat(orderSaga.getRestaurantStatus()).isNull();
         assertThat(restaurantAcceptOutboxRepository.count()).isZero();
     }
 
     @DisplayName("쿠폰이 있는 주문이고, 쿠폰 처리가 완료되었을 경우, 결제 완료 후 레스토랑 요청을 보낸다.")
     @Test
-    void process_proceed_when_coupon_processed() {
+    void shouldRequestRestaurantAccept_whenCouponIsProcessed() {
         //given
         Order order = saveOrder(OrderStatus.PENDING, List.of(1L));
-        saveCouponOutbox(SagaStatus.SUCCEEDED);
+        saveOrderSaga(SagaStatus.STARTED, SagaStatus.SUCCEEDED);
         order.couponCompleted();
 
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
@@ -140,13 +124,16 @@ class OrderPaymentServiceProcessTest {
         Optional<Order> afterOrder = orderRepository.findById(orderId);
         assertThat(afterOrder.get().getOrderStatus()).isEqualTo(OrderStatus.PAID);
 
+        OrderSaga orderSaga = orderSagaRepository.findById(sagaId).orElseThrow();
+        assertThat(orderSaga.getRestaurantStatus()).isEqualTo(SagaStatus.STARTED);
         assertThat(restaurantAcceptOutboxRepository.count()).isEqualTo(1);
     }
 
     @DisplayName("해당 주문 정보를 찾지 못하면 예외가 발생한다.")
     @Test
-    void notFoundOrder() {
+    void shouldThrowOrderNotFoundException_whenOrderDoesNotExist() {
         //given
+        saveOrderSaga(SagaStatus.STARTED, null);
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
         //when, then
@@ -155,22 +142,29 @@ class OrderPaymentServiceProcessTest {
                 .hasMessage("주문을 찾을 수 없습니다. Order Id : " + orderId);
     }
 
-    @DisplayName("SagaStatus가 STARTED 상태인 PaymentOutbox가 없으면 처리하지 않는다.")
+    @DisplayName("사가가 없으면 결제 완료 메시지를 처리하지 않는다.")
     @Test
-    void shouldNotProcess_whenNoStartedPaymentOutboxExists() {
+    void shouldNotProcess_whenOrderSagaDoesNotExist() {
         //given
         saveOrder(OrderStatus.PENDING, null);
-        UUID sagaId = UUID.randomUUID();
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
-        paymentOutboxRepository.save(PaymentOutbox.builder()
-                .id(UUID.randomUUID())
-                .sagaId(sagaId)
-                .sagaStatus(SagaStatus.PROCESSING)
-                .orderStatus(OrderStatus.PENDING)
-                .type(ORDER_SAGA_NAME)
-                .payload("")
-                .build());
+        //when
+        orderPaymentService.process(paymentResponse);
+
+        //then
+        Order order = orderRepository.findById(orderId).orElseThrow();
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.PENDING);
+        assertThat(restaurantAcceptOutboxRepository.count()).isZero();
+    }
+
+    @DisplayName("결제 단계가 STARTED가 아니면 결제 완료 메시지를 처리하지 않는다.")
+    @Test
+    void shouldNotProcess_whenPaymentStepIsNotStarted() {
+        //given
+        saveOrder(OrderStatus.PENDING, null);
+        saveOrderSaga(SagaStatus.PROCESSING, null);
+        PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
         //when
         orderPaymentService.process(paymentResponse);
@@ -186,18 +180,9 @@ class OrderPaymentServiceProcessTest {
     @Test
     void shouldSkipImmediately_whenAlreadyMarkedInProcessedMessage() {
         //given
-        UUID sagaId = UUID.randomUUID();
         saveOrder(OrderStatus.PENDING, null);
+        saveOrderSaga(SagaStatus.STARTED, null);
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
-
-        paymentOutboxRepository.save(PaymentOutbox.builder()
-                .id(UUID.randomUUID())
-                .sagaId(sagaId)
-                .sagaStatus(SagaStatus.STARTED)
-                .orderStatus(OrderStatus.PENDING)
-                .type(ORDER_SAGA_NAME)
-                .payload("")
-                .build());
 
         processedMessageRepository.save(ProcessedMessage.builder()
                 .messageId(paymentResponse.getId())
@@ -212,28 +197,21 @@ class OrderPaymentServiceProcessTest {
         Optional<Order> savedOrder = orderRepository.findById(orderId);
         assertThat(savedOrder).isPresent();
         assertThat(savedOrder.get().getOrderStatus()).isEqualTo(OrderStatus.PENDING);
+        assertThat(orderSagaRepository.findById(sagaId).orElseThrow().getPaymentStatus())
+                .isEqualTo(SagaStatus.STARTED);
         assertThat(restaurantAcceptOutboxRepository.count()).isZero();
     }
 
-    @DisplayName("Saga Status가 STARTED 상태가 아니라면, 늦게 도착한 메시지는 무시된다.")
+    @DisplayName("결제 단계가 이미 보상 완료(COMPENSATED)라면, 늦게 도착한 결제 완료 메시지는 무시된다.")
     @Test
-    void shouldSkip_whenSagaStatusIsNotStarted() {
+    void shouldSkip_whenPaymentStepIsAlreadyCompensated() {
         //given
         saveOrder(OrderStatus.APPROVED, null);
-        UUID sagaId = UUID.randomUUID();
-        PaymentResponse resp = getPaymentResponse(sagaId, orderId);
-
-        paymentOutboxRepository.save(PaymentOutbox.builder()
-                .id(UUID.randomUUID())
-                .sagaId(sagaId)
-                .sagaStatus(SagaStatus.COMPENSATED)
-                .orderStatus(OrderStatus.APPROVED)
-                .type(ORDER_SAGA_NAME)
-                .payload("")
-                .build());
+        saveOrderSaga(SagaStatus.COMPENSATED, null);
+        PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
         //when
-        orderPaymentService.process(resp);
+        orderPaymentService.process(paymentResponse);
 
         //then
         Order order = orderRepository.findById(orderId).orElseThrow();
@@ -243,9 +221,10 @@ class OrderPaymentServiceProcessTest {
 
     @DisplayName("해당 주문이 이미 승인된 상태라면, 주문 결제를 다시 처리하지 않는다.")
     @Test
-    void AlreadyApprovedOrder() {
+    void shouldNotProcessAgain_whenOrderIsAlreadyApproved() {
         //given
         saveOrder(OrderStatus.APPROVED, null);
+        saveOrderSaga(SagaStatus.STARTED, null);
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
         //when
@@ -255,13 +234,16 @@ class OrderPaymentServiceProcessTest {
         Optional<Order> order = orderRepository.findById(orderId);
         assertThat(order).isPresent();
         assertThat(order.get().getOrderStatus()).isEqualTo(OrderStatus.APPROVED);
+        assertThat(orderSagaRepository.findById(sagaId).orElseThrow().getPaymentStatus())
+                .isEqualTo(SagaStatus.STARTED);
     }
 
     @DisplayName("해당 주문이 이미 취소된 상태라면, 주문 결제를 다시 처리하지 않는다.")
     @Test
-    void AlreadyCancelledOrder() {
+    void shouldNotProcessAgain_whenOrderIsAlreadyCancelled() {
         //given
         saveOrder(OrderStatus.CANCELLED, null);
+        saveOrderSaga(SagaStatus.STARTED, null);
         PaymentResponse paymentResponse = getPaymentResponse(sagaId, orderId);
 
         //when
@@ -302,16 +284,13 @@ class OrderPaymentServiceProcessTest {
                 .build());
     }
 
-    private void saveCouponOutbox(SagaStatus status) {
-        couponOutboxRepository.save(CouponOutbox.builder()
-                .id(UUID.randomUUID())
-                .sagaId(sagaId)
-                .sagaStatus(status)
-                .orderStatus(OrderStatus.PENDING)
-                .type(ORDER_SAGA_NAME)
-                .payload("")
-                .processedAt(ZonedDateTime.now())
-                .build());
+    private OrderSaga saveOrderSaga(SagaStatus paymentStatus, SagaStatus couponStatus) {
+        OrderSaga orderSaga = OrderSaga.start(sagaId, orderId, couponStatus != null);
+        orderSaga.updatePaymentStatus(paymentStatus);
+        if (couponStatus != null) {
+            orderSaga.updateCouponStatus(couponStatus);
+        }
+        return orderSagaRepository.save(orderSaga);
     }
 
 }

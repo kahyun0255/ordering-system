@@ -14,11 +14,13 @@ import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.OrderItem;
 import com.orderingsystem.order.domain.model.outbox.CouponOutbox;
 import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.CouponOutboxRepository;
 import com.orderingsystem.order.domain.repository.outbox.PaymentOutboxRepository;
 import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.outbox.ProductOutboxRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZonedDateTime;
@@ -59,6 +61,10 @@ class OrderCouponServiceRollbackTest {
     @Autowired
     private ProcessedMessageRepository processedMessageRepository;
 
+    @Autowired
+    private OrderSagaRepository orderSagaRepository;
+
+    private final UUID sagaId = UUID.randomUUID();
     private final UUID orderId = UUID.randomUUID();
     private final UUID customerId = UUID.randomUUID();
     private final UUID restaurantId = UUID.randomUUID();
@@ -73,118 +79,140 @@ class OrderCouponServiceRollbackTest {
         couponOutboxRepository.deleteAllInBatch();
         productOutboxRepository.deleteAllInBatch();
         processedMessageRepository.deleteAllInBatch();
+        orderSagaRepository.deleteAllInBatch();
     }
 
-    @DisplayName("결제 응답 전(PENDING)에 쿠폰 사용 실패 응답을 받으면, 주문을 CANCELLING으로 바꾸고 결제 취소 요청 PaymentOutbox를 저장하며 CouponOutbox를 FAILED로 바꾼다.")
+    @DisplayName("결제 응답 전(PENDING)에 쿠폰 사용 실패 응답을 받으면, 주문을 CANCELLING으로 바꾸고 결제 취소 요청 PaymentOutbox를 저장하며 쿠폰 단계를 FAILED, 결제 단계를 COMPENSATING으로 바꾼다.")
     @Test
     void shouldCancelOrderAndRequestPaymentCancel_whenCouponFailedBeforePaymentResponse() {
-        // given
-        UUID sagaId = UUID.randomUUID();
+        //given
         saveOrder(OrderStatus.PENDING);
-        CouponOutbox couponOutbox = saveCouponOutbox(sagaId, SagaStatus.STARTED, OrderStatus.PENDING);
+        saveOrderSaga(SagaStatus.STARTED, SagaStatus.STARTED);
+        CouponOutbox couponOutbox = saveCouponOutbox(SagaStatus.STARTED, OrderStatus.PENDING);
 
-        // when
-        orderCouponService.rollback(getCouponFailureResponse(sagaId));
+        //when
+        orderCouponService.rollback(getCouponFailureResponse());
 
-        // then
+        //then
         Order order = orderRepository.findById(orderId).orElseThrow();
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
         assertThat(order.getFailureMessageList()).containsAll(couponFailureMessages);
 
-        assertThat(couponOutboxRepository.findById(couponOutbox.getId()).orElseThrow().getSagaStatus())
-                .isEqualTo(SagaStatus.FAILED);
+        OrderSaga orderSaga = findOrderSaga();
+        assertThat(orderSaga.getCouponStatus()).isEqualTo(SagaStatus.FAILED);
+        assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.COMPENSATING);
 
-        PaymentOutbox cancelRequestOutbox = paymentOutboxRepository
-                .findByTypeAndSagaIdAndSagaStatusIn(ORDER_SAGA_NAME, sagaId, List.of(SagaStatus.FAILED))
-                .orElseThrow();
+        // outbox는 INSERT 전용이라 쿠폰 사용 요청 행은 저장 당시 상태 그대로 남는다
+        assertThat(couponOutboxRepository.findById(couponOutbox.getId()).orElseThrow().getSagaStatus())
+                .isEqualTo(SagaStatus.STARTED);
+
+        PaymentOutbox cancelRequestOutbox = findPaymentOutbox(SagaStatus.FAILED);
         assertThat(cancelRequestOutbox.getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
     }
 
     @DisplayName("결제가 먼저 완료(PAID)된 뒤 쿠폰 사용 실패 응답을 받으면, 주문을 CANCELLING으로 바꾸고 결제 취소 요청 PaymentOutbox를 저장한다.")
     @Test
     void shouldCancelOrderAndRequestPaymentCancel_whenCouponFailedAfterPaymentCompleted() {
-        // given
-        UUID sagaId = UUID.randomUUID();
+        //given
         saveOrder(OrderStatus.PAID);
-        saveCouponOutbox(sagaId, SagaStatus.STARTED, OrderStatus.PENDING);
-        savePaymentOutbox(sagaId, SagaStatus.PROCESSING, OrderStatus.PAID);
+        saveOrderSaga(SagaStatus.PROCESSING, SagaStatus.STARTED);
+        saveCouponOutbox(SagaStatus.STARTED, OrderStatus.PENDING);
+        savePaymentOutbox(SagaStatus.PROCESSING, OrderStatus.PAID);
 
-        // when
-        orderCouponService.rollback(getCouponFailureResponse(sagaId));
+        //when
+        orderCouponService.rollback(getCouponFailureResponse());
 
-        // then
+        //then
         Order order = orderRepository.findById(orderId).orElseThrow();
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
+        assertThat(findOrderSaga().getPaymentStatus()).isEqualTo(SagaStatus.COMPENSATING);
 
-        assertThat(paymentOutboxRepository
-                .findByTypeAndSagaIdAndSagaStatusIn(ORDER_SAGA_NAME, sagaId, List.of(SagaStatus.FAILED)))
-                .isPresent();
+        assertThat(paymentOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME, sagaId,
+                SagaStatus.FAILED)).isTrue();
     }
 
-    @DisplayName("쿠폰 실패로 결제 취소를 요청한 뒤 결제 취소(CANCELLED) 응답을 받으면, 주문이 CANCELLED가 되고 원래 PaymentOutbox는 COMPENSATED, 재고 해제 Outbox가 저장된다.")
+    @DisplayName("쿠폰 실패로 결제 취소를 요청한 뒤 결제 취소(CANCELLED) 응답을 받으면, 주문이 CANCELLED가 되고 결제 단계는 COMPENSATED, 재고 해제 Outbox가 저장된다.")
     @Test
     void shouldCancelOrderAndReleaseStock_whenPaymentCancelledAfterCouponFailure() {
-        // given
-        UUID sagaId = UUID.randomUUID();
+        //given
         saveOrder(OrderStatus.PAID);
-        saveCouponOutbox(sagaId, SagaStatus.STARTED, OrderStatus.PENDING);
-        PaymentOutbox originalPaymentOutbox = savePaymentOutbox(sagaId, SagaStatus.PROCESSING, OrderStatus.PAID);
+        saveOrderSaga(SagaStatus.PROCESSING, SagaStatus.STARTED);
+        saveCouponOutbox(SagaStatus.STARTED, OrderStatus.PENDING);
+        PaymentOutbox originalPaymentOutbox = savePaymentOutbox(SagaStatus.PROCESSING, OrderStatus.PAID);
 
-        orderCouponService.rollback(getCouponFailureResponse(sagaId));
+        orderCouponService.rollback(getCouponFailureResponse());
 
-        // when
-        orderPaymentService.rollback(getPaymentCancelledResponse(sagaId));
+        //when
+        orderPaymentService.rollback(getPaymentCancelledResponse());
 
-        // then
+        //then
         Order order = orderRepository.findById(orderId).orElseThrow();
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(findOrderSaga().getPaymentStatus()).isEqualTo(SagaStatus.COMPENSATED);
 
         assertThat(paymentOutboxRepository.findById(originalPaymentOutbox.getId()).orElseThrow().getSagaStatus())
-                .isEqualTo(SagaStatus.COMPENSATED);
+                .isEqualTo(SagaStatus.PROCESSING);
         assertThat(productOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(INVENTORY_COMPENSATE, sagaId,
                 SagaStatus.COMPENSATED)).isTrue();
     }
 
-    @DisplayName("CouponOutbox가 이미 FAILED로 처리되었으면, 같은 쿠폰 실패 응답을 다시 받아도 주문 상태를 바꾸지 않고 결제 취소 요청도 저장하지 않는다.")
+    @DisplayName("쿠폰 단계가 이미 FAILED로 처리되었으면, 같은 쿠폰 실패 응답을 다시 받아도 주문 상태를 바꾸지 않고 결제 취소 요청도 저장하지 않는다.")
     @Test
-    void shouldSkipRollback_whenCouponOutboxIsAlreadyFailed() {
-        // given
-        UUID sagaId = UUID.randomUUID();
+    void shouldSkipRollback_whenCouponStepIsAlreadyFailed() {
+        //given
         saveOrder(OrderStatus.PAID);
-        saveCouponOutbox(sagaId, SagaStatus.FAILED, OrderStatus.CANCELLING);
+        saveOrderSaga(SagaStatus.PROCESSING, SagaStatus.FAILED);
 
-        // when
-        orderCouponService.rollback(getCouponFailureResponse(sagaId));
+        //when
+        orderCouponService.rollback(getCouponFailureResponse());
 
-        // then
+        //then
         Order order = orderRepository.findById(orderId).orElseThrow();
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(findOrderSaga().getPaymentStatus()).isEqualTo(SagaStatus.PROCESSING);
 
-        assertThat(paymentOutboxRepository
-                .findByTypeAndSagaIdAndSagaStatusIn(ORDER_SAGA_NAME, sagaId, List.of(SagaStatus.FAILED)))
-                .isEmpty();
+        assertThat(paymentOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME, sagaId,
+                SagaStatus.FAILED)).isFalse();
     }
 
-    @DisplayName("고객 취소로 주문이 이미 CANCELLING이면, 쿠폰 사용 실패 응답을 받아도 예외 없이 결제 취소 요청을 생략하고 CouponOutbox만 FAILED로 바꾼다.")
+    @DisplayName("고객 취소로 주문이 이미 CANCELLING이면, 쿠폰 사용 실패 응답을 받아도 예외 없이 결제 취소 요청을 생략하고 쿠폰 단계만 FAILED로 바꾼다.")
     @Test
     void shouldSkipPaymentCancelRequestWithoutException_whenOrderIsAlreadyCancelling() {
-        // given
-        UUID sagaId = UUID.randomUUID();
+        //given
         saveOrder(OrderStatus.CANCELLING);
-        CouponOutbox couponOutbox = saveCouponOutbox(sagaId, SagaStatus.STARTED, OrderStatus.PENDING);
+        saveOrderSaga(SagaStatus.COMPENSATING, SagaStatus.STARTED);
+        saveCouponOutbox(SagaStatus.STARTED, OrderStatus.PENDING);
 
-        // when
-        orderCouponService.rollback(getCouponFailureResponse(sagaId));
+        //when
+        orderCouponService.rollback(getCouponFailureResponse());
 
-        // then
+        //then
         Order order = orderRepository.findById(orderId).orElseThrow();
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
 
-        assertThat(couponOutboxRepository.findById(couponOutbox.getId()).orElseThrow().getSagaStatus())
-                .isEqualTo(SagaStatus.FAILED);
-        assertThat(paymentOutboxRepository
-                .findByTypeAndSagaIdAndSagaStatusIn(ORDER_SAGA_NAME, sagaId, List.of(SagaStatus.FAILED)))
-                .isEmpty();
+        OrderSaga orderSaga = findOrderSaga();
+        assertThat(orderSaga.getCouponStatus()).isEqualTo(SagaStatus.FAILED);
+        assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.COMPENSATING);
+        assertThat(paymentOutboxRepository.existsByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME, sagaId,
+                SagaStatus.FAILED)).isFalse();
+    }
+
+    private OrderSaga saveOrderSaga(SagaStatus paymentStatus, SagaStatus couponStatus) {
+        OrderSaga orderSaga = OrderSaga.start(sagaId, orderId, true);
+        orderSaga.updatePaymentStatus(paymentStatus);
+        orderSaga.updateCouponStatus(couponStatus);
+        return orderSagaRepository.save(orderSaga);
+    }
+
+    private OrderSaga findOrderSaga() {
+        return orderSagaRepository.findById(sagaId).orElseThrow();
+    }
+
+    private PaymentOutbox findPaymentOutbox(SagaStatus sagaStatus) {
+        return paymentOutboxRepository.findAll().stream()
+                .filter(outbox -> sagaId.equals(outbox.getSagaId()) && outbox.getSagaStatus() == sagaStatus)
+                .findFirst()
+                .orElseThrow();
     }
 
     private void saveOrder(OrderStatus orderStatus) {
@@ -201,7 +229,7 @@ class OrderCouponServiceRollbackTest {
                 .build());
     }
 
-    private CouponOutbox saveCouponOutbox(UUID sagaId, SagaStatus sagaStatus, OrderStatus orderStatus) {
+    private CouponOutbox saveCouponOutbox(SagaStatus sagaStatus, OrderStatus orderStatus) {
         return couponOutboxRepository.save(CouponOutbox.builder()
                 .id(UUID.randomUUID())
                 .sagaId(sagaId)
@@ -213,7 +241,7 @@ class OrderCouponServiceRollbackTest {
                 .build());
     }
 
-    private PaymentOutbox savePaymentOutbox(UUID sagaId, SagaStatus sagaStatus, OrderStatus orderStatus) {
+    private PaymentOutbox savePaymentOutbox(SagaStatus sagaStatus, OrderStatus orderStatus) {
         return paymentOutboxRepository.save(PaymentOutbox.builder()
                 .id(UUID.randomUUID())
                 .sagaId(sagaId)
@@ -225,7 +253,7 @@ class OrderCouponServiceRollbackTest {
                 .build());
     }
 
-    private CouponResponse getCouponFailureResponse(UUID sagaId) {
+    private CouponResponse getCouponFailureResponse() {
         return CouponResponse.builder()
                 .id(UUID.randomUUID())
                 .orderId(orderId)
@@ -238,7 +266,7 @@ class OrderCouponServiceRollbackTest {
                 .build();
     }
 
-    private PaymentResponse getPaymentCancelledResponse(UUID sagaId) {
+    private PaymentResponse getPaymentCancelledResponse() {
         return PaymentResponse.builder()
                 .id(UUID.randomUUID())
                 .sagaId(sagaId)

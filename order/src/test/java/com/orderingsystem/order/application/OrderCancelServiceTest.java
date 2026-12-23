@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -12,6 +13,7 @@ import com.orderingsystem.common.domain.Money;
 import com.orderingsystem.common.domain.status.OrderStatus;
 import com.orderingsystem.common.exception.AccessDeniedException;
 import com.orderingsystem.common.saga.SagaStatus;
+import com.orderingsystem.order.application.exception.OrderApplicationException;
 import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
 import com.orderingsystem.order.application.outbox.payment.model.OrderPaymentEventPayload;
@@ -19,7 +21,9 @@ import com.orderingsystem.order.domain.exception.OrderDomainException;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.OrderItem;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -46,6 +50,9 @@ class OrderCancelServiceTest {
 
     @Mock
     private OrderDataMapper orderDataMapper;
+
+    @Mock
+    private OrderSagaRepository orderSagaRepository;
 
     @InjectMocks
     private OrderCancelService orderCancelService;
@@ -76,6 +83,11 @@ class OrderCancelServiceTest {
 
         OrderPaymentEventPayload payload = OrderPaymentEventPayload.builder().build();
 
+        UUID sagaId = UUID.randomUUID();
+        OrderSaga orderSaga = OrderSaga.start(sagaId, order.getId(), false);
+        orderSaga.updatePaymentStatus(SagaStatus.PROCESSING);
+        given(orderSagaRepository.findByOrderId(order.getId())).willReturn(Optional.of(orderSaga));
+
         given(orderRepository.findByTrackingId(trackingId)).willReturn(Optional.of(order));
         given(orderDataMapper.orderCancelledEventToOrderPaymentEventPayload(any(), any())).willReturn(
                 payload);
@@ -86,12 +98,13 @@ class OrderCancelServiceTest {
         //then
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
 
-        verify(paymentOutboxHelper).savePaymentOutboxMessage(
+        then(paymentOutboxHelper).should().savePaymentOutboxMessage(
                 eq(payload),
                 eq(OrderStatus.CANCELLING),
                 eq(SagaStatus.COMPENSATING),
-                any(UUID.class)
+                eq(sagaId)
         );
+        assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.COMPENSATING);
 
         verify(orderRepository).findByTrackingId(trackingId);
     }
@@ -182,6 +195,38 @@ class OrderCancelServiceTest {
                 Arguments.of("CANCELLING", OrderStatus.CANCELLING),
                 Arguments.of("CANCELLED", OrderStatus.CANCELLED)
         );
+    }
+
+    @DisplayName("취소할 수 있는 주문인데 사가 정보가 없으면 예외가 발생하고 결제 취소를 요청하지 않는다.")
+    @Test
+    void shouldThrowOrderApplicationException_whenOrderSagaDoesNotExist() {
+        //given
+        UUID trackingId = UUID.randomUUID();
+        Order order = Order.builder()
+                .id(UUID.randomUUID())
+                .price(new Money(BigDecimal.valueOf(1000)))
+                .address(UUID.randomUUID())
+                .orderStatus(OrderStatus.ACCEPTED)
+                .customerId(customerId)
+                .trackingId(trackingId)
+                .restaurantId(UUID.randomUUID())
+                .items(List.of(OrderItem.builder()
+                        .subTotal(new Money(BigDecimal.valueOf(1000)))
+                        .quantity(10)
+                        .productId(UUID.randomUUID())
+                        .price(new Money(BigDecimal.valueOf(1000)))
+                        .build()))
+                .build();
+
+        given(orderRepository.findByTrackingId(trackingId)).willReturn(Optional.of(order));
+        given(orderSagaRepository.findByOrderId(order.getId())).willReturn(Optional.empty());
+
+        //when, then
+        assertThatThrownBy(() -> orderCancelService.cancelOrder(trackingId, customerId))
+                .isInstanceOf(OrderApplicationException.class)
+                .hasMessage("주문의 사가 정보를 찾을 수 없습니다.");
+
+        then(paymentOutboxHelper).should(never()).savePaymentOutboxMessage(any(), any(), any(), any());
     }
 
 }

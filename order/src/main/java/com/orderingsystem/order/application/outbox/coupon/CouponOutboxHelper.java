@@ -10,8 +10,6 @@ import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.order.application.outbox.coupon.model.OrderCouponEventPayload;
 import com.orderingsystem.order.domain.model.outbox.CouponOutbox;
 import com.orderingsystem.order.domain.repository.outbox.CouponOutboxRepository;
-import java.util.Arrays;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,13 +55,6 @@ public class CouponOutboxHelper extends OutboxHelperSupport<CouponOutbox> {
                 .orderStatus(orderStatus)
                 .sagaStatus(sagaStatus)
                 .build());
-    }
-
-
-    @Transactional
-    public Optional<CouponOutbox> getCouponOutboxBySagaIdAndSagaStatus(UUID sagaId, SagaStatus... sagaStatus) {
-        return couponOutboxRepository.findByTypeAndSagaIdAndSagaStatusIn(ORDER_SAGA_NAME, sagaId,
-                Arrays.asList(sagaStatus));
     }
 
 }

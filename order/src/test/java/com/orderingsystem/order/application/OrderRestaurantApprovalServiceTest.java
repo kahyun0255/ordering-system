@@ -16,14 +16,13 @@ import com.orderingsystem.order.application.exception.OrderApplicationException;
 import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.outbox.coupon.CouponOutboxHelper;
 import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
-import com.orderingsystem.order.application.outbox.restaurant.RestaurantAcceptOutboxHelper;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
-import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
-import com.orderingsystem.order.domain.model.outbox.RestaurantAcceptOutbox;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Optional;
@@ -56,7 +55,7 @@ class OrderRestaurantApprovalServiceTest {
     private CouponOutboxHelper couponOutboxHelper;
 
     @Mock
-    private RestaurantAcceptOutboxHelper restaurantAcceptOutboxHelper;
+    private OrderSagaRepository orderSagaRepository;
 
     @InjectMocks
     private OrderRestaurantApprovalService orderRestaurantApprovalService;
@@ -65,110 +64,111 @@ class OrderRestaurantApprovalServiceTest {
     private final UUID sagaId = UUID.randomUUID();
     private final UUID messageId = UUID.randomUUID();
 
-    @DisplayName("처리되지 않은 승인 메시지면 주문을 승인하고 원래 사가의 outbox를 SUCCEEDED로 갱신한다.")
+    @DisplayName("레스토랑 단계가 PROCESSING이면 주문을 승인하고 레스토랑, 결제 단계를 SUCCEEDED로 바꾼다.")
     @Test
-    void shouldApproveOrderAndMarkOutboxesSucceeded_whenMessageIsNotAlreadyProcessed() {
+    void shouldApproveOrderAndMarkStepsSucceeded_whenRestaurantStepIsProcessing() {
         //given
         RestaurantOrderDecisionResponse response = approvedResponse();
         Order order = orderOf(OrderStatus.ACCEPTED);
-        RestaurantAcceptOutbox restaurantAcceptOutbox = restaurantAcceptOutboxOf(SagaStatus.PROCESSING);
-        PaymentOutbox paymentOutbox = paymentOutboxOf(SagaStatus.PROCESSING);
+        OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING);
 
         given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
                 .willReturn(1);
-        given(restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING))
-                .willReturn(Optional.of(restaurantAcceptOutbox));
+        given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
-        given(paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING))
-                .willReturn(Optional.of(paymentOutbox));
 
         //when
         orderRestaurantApprovalService.approve(response);
 
         //then
         assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.APPROVED);
-        assertThat(restaurantAcceptOutbox.getSagaStatus()).isEqualTo(SagaStatus.SUCCEEDED);
-        assertThat(restaurantAcceptOutbox.getOrderStatus()).isEqualTo(OrderStatus.APPROVED);
-        assertThat(paymentOutbox.getSagaStatus()).isEqualTo(SagaStatus.SUCCEEDED);
-        assertThat(paymentOutbox.getOrderStatus()).isEqualTo(OrderStatus.APPROVED);
+        assertThat(orderSaga.getRestaurantStatus()).isEqualTo(SagaStatus.SUCCEEDED);
+        assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.SUCCEEDED);
     }
 
-    @DisplayName("이미 처리된 승인 메시지면 주문 승인 로직을 실행하지 않는다.")
+    @DisplayName("이미 처리된 승인 메시지면 사가를 조회하지 않는다.")
     @Test
     void shouldSkipApproval_whenMessageAlreadyProcessed() {
         //given
-        RestaurantOrderDecisionResponse response = approvedResponse();
-
         given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
                 .willReturn(0);
 
         //when
-        orderRestaurantApprovalService.approve(response);
+        orderRestaurantApprovalService.approve(approvedResponse());
 
         //then
-        then(restaurantAcceptOutboxHelper).shouldHaveNoInteractions();
+        then(orderSagaRepository).shouldHaveNoInteractions();
         then(orderRepository).should(never()).findById(any());
     }
 
-    @DisplayName("원래 사가의 PROCESSING 상태 RestaurantAcceptOutbox가 없으면 승인 메시지를 무시한다.")
-    @Test
-    void shouldSkipApproval_whenProcessingRestaurantAcceptOutboxDoesNotExist() {
+    @DisplayName("레스토랑 단계가 PROCESSING이 아니면 승인 메시지를 무시한다.")
+    @ParameterizedTest
+    @EnumSource(value = SagaStatus.class, names = {"PROCESSING"}, mode = EnumSource.Mode.EXCLUDE)
+    void shouldSkipApproval_whenRestaurantStepIsNotProcessing(SagaStatus restaurantStatus) {
         //given
-        RestaurantOrderDecisionResponse response = approvedResponse();
+        OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, restaurantStatus);
 
         given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
                 .willReturn(1);
-        given(restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING))
-                .willReturn(Optional.empty());
+        given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
 
         //when
-        orderRestaurantApprovalService.approve(response);
+        orderRestaurantApprovalService.approve(approvedResponse());
 
         //then
         then(orderRepository).should(never()).findById(any());
-        then(paymentOutboxHelper).shouldHaveNoInteractions();
+        assertThat(orderSaga.getRestaurantStatus()).isEqualTo(restaurantStatus);
     }
 
-    @DisplayName("주문이 취소 중이거나 취소된 상태면 승인하지 않고 outbox도 바꾸지 않는다.")
+    @DisplayName("사가가 없으면 승인 메시지를 무시한다.")
+    @Test
+    void shouldSkipApproval_whenSagaDoesNotExist() {
+        //given
+        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
+                .willReturn(1);
+        given(orderSagaRepository.findById(sagaId)).willReturn(Optional.empty());
+
+        //when
+        orderRestaurantApprovalService.approve(approvedResponse());
+
+        //then
+        then(orderRepository).should(never()).findById(any());
+    }
+
+    @DisplayName("주문이 취소 중이거나 취소된 상태면 승인하지 않고 사가 단계도 바꾸지 않는다.")
     @ParameterizedTest
     @EnumSource(value = OrderStatus.class, names = {"CANCELLING", "CANCELLED"})
     void shouldSkipApproval_whenOrderCancelIsInProgress(OrderStatus orderStatus) {
         //given
-        RestaurantOrderDecisionResponse response = approvedResponse();
         Order order = orderOf(orderStatus);
-        RestaurantAcceptOutbox restaurantAcceptOutbox = restaurantAcceptOutboxOf(SagaStatus.PROCESSING);
+        OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING);
 
         given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
                 .willReturn(1);
-        given(restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING))
-                .willReturn(Optional.of(restaurantAcceptOutbox));
+        given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
         //when
-        orderRestaurantApprovalService.approve(response);
+        orderRestaurantApprovalService.approve(approvedResponse());
 
         //then
         assertThat(order.getOrderStatus()).isEqualTo(orderStatus);
-        assertThat(restaurantAcceptOutbox.getSagaStatus()).isEqualTo(SagaStatus.PROCESSING);
-        then(paymentOutboxHelper).shouldHaveNoInteractions();
+        assertThat(orderSaga.getRestaurantStatus()).isEqualTo(SagaStatus.PROCESSING);
     }
 
-    @DisplayName("원래 사가의 PROCESSING 상태 PaymentOutbox가 없으면 예외가 발생한다.")
+    @DisplayName("결제 단계가 PROCESSING이 아니면 예외가 발생한다.")
     @Test
-    void shouldThrowOrderApplicationException_whenProcessingPaymentOutboxDoesNotExist() {
+    void shouldThrowOrderApplicationException_whenPaymentStepIsNotProcessing() {
         //given
-        RestaurantOrderDecisionResponse response = approvedResponse();
+        OrderSaga orderSaga = sagaOf(SagaStatus.COMPENSATING, SagaStatus.PROCESSING);
 
         given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
                 .willReturn(1);
-        given(restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING))
-                .willReturn(Optional.of(restaurantAcceptOutboxOf(SagaStatus.PROCESSING)));
+        given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(orderOf(OrderStatus.ACCEPTED)));
-        given(paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING))
-                .willReturn(Optional.empty());
 
         //when, then
-        assertThatThrownBy(() -> orderRestaurantApprovalService.approve(response))
+        assertThatThrownBy(() -> orderRestaurantApprovalService.approve(approvedResponse()))
                 .isInstanceOf(OrderApplicationException.class);
     }
 
@@ -176,16 +176,14 @@ class OrderRestaurantApprovalServiceTest {
     @Test
     void shouldThrowOrderNotFoundException_whenOrderDoesNotExist() {
         //given
-        RestaurantOrderDecisionResponse response = approvedResponse();
-
         given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
                 .willReturn(1);
-        given(restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING))
-                .willReturn(Optional.of(restaurantAcceptOutboxOf(SagaStatus.PROCESSING)));
+        given(orderSagaRepository.findById(sagaId))
+                .willReturn(Optional.of(sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING)));
         given(orderRepository.findById(orderId)).willReturn(Optional.empty());
 
         //when, then
-        assertThatThrownBy(() -> orderRestaurantApprovalService.approve(response))
+        assertThatThrownBy(() -> orderRestaurantApprovalService.approve(approvedResponse()))
                 .isInstanceOf(OrderNotFoundException.class)
                 .hasMessage("주문 정보를 찾을 수 없습니다.");
     }
@@ -210,24 +208,11 @@ class OrderRestaurantApprovalServiceTest {
                 .build();
     }
 
-    private RestaurantAcceptOutbox restaurantAcceptOutboxOf(SagaStatus sagaStatus) {
-        return RestaurantAcceptOutbox.builder()
-                .id(UUID.randomUUID())
-                .sagaId(sagaId)
-                .orderStatus(OrderStatus.ACCEPTED)
-                .sagaStatus(sagaStatus)
-                .payload("{}")
-                .build();
-    }
-
-    private PaymentOutbox paymentOutboxOf(SagaStatus sagaStatus) {
-        return PaymentOutbox.builder()
-                .id(UUID.randomUUID())
-                .sagaId(sagaId)
-                .orderStatus(OrderStatus.ACCEPTED)
-                .sagaStatus(sagaStatus)
-                .payload("{}")
-                .build();
+    private OrderSaga sagaOf(SagaStatus paymentStatus, SagaStatus restaurantStatus) {
+        OrderSaga orderSaga = OrderSaga.start(sagaId, orderId, false);
+        orderSaga.updatePaymentStatus(paymentStatus);
+        orderSaga.updateRestaurantStatus(restaurantStatus);
+        return orderSaga;
     }
 
 }

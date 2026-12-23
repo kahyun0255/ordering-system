@@ -7,15 +7,15 @@ import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.common.saga.SagaStep;
 import com.orderingsystem.order.application.dto.response.CouponResponse;
 import com.orderingsystem.order.application.mapper.OrderDataMapper;
-import com.orderingsystem.order.application.outbox.coupon.CouponOutboxHelper;
 import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
 import com.orderingsystem.order.application.outbox.restaurant.RestaurantAcceptOutboxHelper;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
-import com.orderingsystem.order.domain.model.outbox.CouponOutbox;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,12 +29,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 public class OrderCouponService implements SagaStep<CouponResponse> {
 
-    private final CouponOutboxHelper couponOutboxHelper;
     private final OrderRepository orderRepository;
     private final ProcessedMessageRepository processedMessageRepository;
     private final RestaurantAcceptOutboxHelper restaurantAcceptOutboxHelper;
     private final OrderDataMapper orderDataMapper;
     private final PaymentOutboxHelper paymentOutboxHelper;
+    private final OrderSagaRepository orderSagaRepository;
 
     @Override
     @Transactional
@@ -44,16 +44,14 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
 
         log.info("해당 주문의 쿠폰 완료 처리를 시작합니다. Order Id : {}", orderId);
 
-        Optional<CouponOutbox> couponOutboxMessageResponse = couponOutboxHelper.getCouponOutboxBySagaIdAndSagaStatus(
-                sagaId,
-                SagaStatus.STARTED);
+        Optional<OrderSaga> orderSagaResponse = orderSagaRepository.findById(sagaId);
 
-        if (couponOutboxMessageResponse.isEmpty()) {
-            log.info("STARTED 상태의 CouponOutbox 없음. SagaId: {}", sagaId);
+        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isCouponIn(SagaStatus.STARTED)){
+            log.info("쿠폰 단계가 STARTED가 아니므로 쿠폰 성공 메시지를 처리하지 않습니다. SagaId : [{}]", couponResponse.getSagaId());
             return;
         }
 
-        CouponOutbox couponOutboxMessage = couponOutboxMessageResponse.get();
+        OrderSaga orderSaga = orderSagaResponse.get();
 
         Order order = findOrder(orderId);
 
@@ -68,7 +66,7 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
             return;
         }
 
-        updateCouponOutboxMessage(couponOutboxMessage, SagaStatus.SUCCEEDED, order.getOrderStatus());
+        orderSaga.updateCouponStatus(SagaStatus.SUCCEEDED);
         order.couponCompleted();
 
         if (order.isPaymentCompleted()) {
@@ -77,6 +75,7 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
             SagaStatus sagaStatus =
                     OrderStatusToSagaStatus.orderStatusToSagaStatus(order.getOrderStatus());
 
+            orderSaga.updateRestaurantStatus(SagaStatus.STARTED);
             restaurantAcceptOutboxHelper.saveRestaurantAcceptOutboxMessage(
                     orderDataMapper.orderToRestaurantAcceptEventPayload(order, sagaId),
                     order.getOrderStatus(),
@@ -97,16 +96,14 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
 
         log.info("해당 주문의 주문 취소를 시작합니다. Order Id : [{}], Saga Id : [{}]", orderId, sagaId);
 
-        Optional<CouponOutbox> couponOutboxMessageResponse = couponOutboxHelper.getCouponOutboxBySagaIdAndSagaStatus(
-                sagaId, SagaStatus.STARTED);
+        Optional<OrderSaga> orderSagaResponse = orderSagaRepository.findById(couponResponse.getSagaId());
 
-        if (couponOutboxMessageResponse.isEmpty()) {
-            log.info("STARTED 상태의 CouponOutbox 없음. 이미 처리된 쿠폰 응답이므로 다시 처리하지 않습니다. Saga Id : [{}]", sagaId);
+        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isCouponIn(SagaStatus.STARTED)) {
+            log.info("쿠폰 단계가 STARTED가 아니므로 이미 처리된 쿠폰 응답입니다. 다시 처리하지 않습니다. Saga Id : [{}]", sagaId);
             return;
         }
 
-        CouponOutbox couponOutbox = couponOutboxMessageResponse.get();
-
+        OrderSaga orderSaga = orderSagaResponse.get();
         Order order = findOrder(orderId);
 
         if (checkAndMarkProcessed(couponResponse, MessageType.COUPON_ROLLBACK)) {
@@ -127,12 +124,13 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
                     nextSagaStatus,
                     sagaId
             );
+            orderSaga.updatePaymentStatus(SagaStatus.COMPENSATING);
         } else {
             log.info("주문이 이미 취소 완료/취소 중 상태이므로 추가적인 보상 트랜잭션 발행하지 않음. Order Id : [{}], Order Status : {}",
                     orderId, order.getOrderStatus());
         }
 
-        updateCouponOutboxMessage(couponOutbox, nextSagaStatus, order.getOrderStatus());
+        orderSaga.updateCouponStatus(nextSagaStatus);
     }
 
     private Order findOrder(UUID orderId) {
@@ -158,13 +156,6 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
             return true;
         }
         return false;
-    }
-
-    private void updateCouponOutboxMessage(CouponOutbox couponOutboxMessage, SagaStatus sagaStatus,
-                                           OrderStatus orderStatus) {
-        couponOutboxMessage.updateSagaStatus(sagaStatus);
-        couponOutboxMessage.updateProcessedAt(ZonedDateTime.now());
-        couponOutboxMessage.updateOrderStatus(orderStatus);
     }
 
 }

@@ -24,25 +24,6 @@ class PaymentOutboxRepositoryTest {
 
     private final String type = "ORDER_SAGA";
 
-    @DisplayName("Type, SagaId, SagaStatus 조건에 맞는 Payment Outbox 객체들을 조회한다.")
-    @Test
-    void findByTypeAndSagaIdAndSagaStatusIn() {
-        //given
-        UUID sagaId = UUID.randomUUID();
-        PaymentOutbox paymentOutbox1 = getPaymentOutbox(sagaId, SagaStatus.STARTED);
-        PaymentOutbox paymentOutbox2 = getPaymentOutbox(sagaId, SagaStatus.SUCCEEDED);
-
-        paymentOutboxRepository.saveAll(List.of(paymentOutbox1, paymentOutbox2));
-
-        //when
-        Optional<PaymentOutbox> result = paymentOutboxRepository.findByTypeAndSagaIdAndSagaStatusIn(
-                type, sagaId, List.of(SagaStatus.STARTED, SagaStatus.COMPENSATING));
-
-        //then
-        assertThat(result).isPresent();
-        assertThat(result.get().getSagaStatus()).isEqualTo(SagaStatus.STARTED);
-    }
-
     @DisplayName("조건에 맞는 Payment Outbox가 존재하면 True를 반환한다.")
     @Test
     void existsByTypeAndSagaIdAndSagaStatusAndOutboxStatus_True() {
@@ -75,24 +56,6 @@ class PaymentOutboxRepositoryTest {
 
         //then
         assertThat(result).isFalse();
-    }
-
-    @DisplayName("같은 sagaId에 PROCESSING, COMPENSATING Outbox가 함께 있어도 STARTED, PROCESSING 조건으로 조회하면 원래 Outbox 하나만 반환한다.")
-    @Test
-    void shouldReturnOnlyOriginalOutbox_whenCompensatingOutboxWithSameSagaIdExists() {
-        //given
-        UUID sagaId = UUID.randomUUID();
-        PaymentOutbox originalOutbox = getPaymentOutbox(sagaId, SagaStatus.PROCESSING);
-        PaymentOutbox cancelRequestOutbox = getPaymentOutbox(sagaId, SagaStatus.COMPENSATING);
-        paymentOutboxRepository.saveAll(List.of(originalOutbox, cancelRequestOutbox));
-
-        //when
-        Optional<PaymentOutbox> result = paymentOutboxRepository.findByTypeAndSagaIdAndSagaStatusIn(
-                type, sagaId, List.of(SagaStatus.STARTED, SagaStatus.PROCESSING));
-
-        //then
-        assertThat(result).isPresent();
-        assertThat(result.get().getId()).isEqualTo(originalOutbox.getId());
     }
 
     private PaymentOutbox getPaymentOutbox(UUID sagaId, SagaStatus sagaStatus) {

@@ -10,7 +10,6 @@ import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.order.application.outbox.restaurant.model.RestaurantAcceptEventPayload;
 import com.orderingsystem.order.domain.model.outbox.RestaurantAcceptOutbox;
 import com.orderingsystem.order.domain.repository.outbox.RestaurantAcceptOutboxRepository;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,11 +57,6 @@ public class RestaurantAcceptOutboxHelper extends OutboxHelperSupport<Restaurant
                 .orderStatus(orderStatus)
                 .sagaStatus(sagaStatus)
                 .build());
-    }
-
-    public Optional<RestaurantAcceptOutbox> getRestaurantAcceptOutboxBySagaIdAndSagaStatus(UUID sagaId,
-                                                                                           SagaStatus sagaStatus) {
-        return restaurantAcceptOutboxRepository.findByTypeAndSagaIdAndSagaStatus(ORDER_SAGA_NAME, sagaId, sagaStatus);
     }
 
 }

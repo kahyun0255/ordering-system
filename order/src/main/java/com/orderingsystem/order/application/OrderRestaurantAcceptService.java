@@ -12,10 +12,10 @@ import com.orderingsystem.order.domain.event.OrderCancelledEvent;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
-import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
-import com.orderingsystem.order.domain.model.outbox.RestaurantAcceptOutbox;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,6 +34,7 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
     private final PaymentOutboxHelper paymentOutboxHelper;
     private final OrderDataMapper orderDataMapper;
     private final ProcessedMessageRepository processedMessageRepository;
+    private final OrderSagaRepository orderSagaRepository;
 
     @Override
     @Transactional
@@ -44,36 +45,33 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
             return;
         }
 
-        Optional<RestaurantAcceptOutbox> restaurantAcceptOutboxResponse =
-                restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(
-                        restaurantOrderDecisionResponse.getSagaId(),
-                        SagaStatus.PROCESSING);
+        Optional<OrderSaga> orderSagaResponse =
+                orderSagaRepository.findById(restaurantOrderDecisionResponse.getSagaId());
 
-        if (restaurantAcceptOutboxResponse.isEmpty()) {
-            log.info("해당 Saga Id : {} 에 대한 Outbox 메시지가 없거나, 이미 다른 상태로 처리 중이므로 메시지를 무시합니다.",
+        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isRestaurantIn(SagaStatus.STARTED)) {
+            log.info("레스토랑 단계가 STARTED가 아니므로 접수 메시지를 무시합니다. Saga Id : {}",
                     restaurantOrderDecisionResponse.getSagaId());
             return;
         }
 
-        RestaurantAcceptOutbox restaurantAcceptOutbox = restaurantAcceptOutboxResponse.get();
-
+        OrderSaga orderSaga = orderSagaResponse.get();
         Order order = findOrder(restaurantOrderDecisionResponse.getOrderId());
 
         if (order.getOrderStatus() == OrderStatus.APPROVED
                 || order.getOrderStatus() == OrderStatus.CANCELLED
                 || order.getOrderStatus() == OrderStatus.CANCELLING) {
-            log.info("주문이 이미 {} 상태입니다. Outbox 업데이트를 생략합니다. Order Id : {}", order.getOrderStatus().name(),
+            log.info("주문이 이미 {} 상태입니다. 접수 처리를 생략합니다. Order Id : {}", order.getOrderStatus().name(),
                     restaurantOrderDecisionResponse.getOrderId());
-
             return;
         }
 
+        if (!orderSaga.isPaymentIn(SagaStatus.PROCESSING)) {
+            throw new OrderApplicationException("결제 단계가 PROCESSING이 아니어서 주문을 접수할 수 없습니다. Saga Id : "
+                    + orderSaga.getSagaId() + ", Payment Status : " + orderSaga.getPaymentStatus());
+        }
+
         acceptOrder(order);
-
-        SagaStatus sagaStatus = OrderStatusToSagaStatus.orderStatusToSagaStatus(order.getOrderStatus());
-
-        updateAcceptOutbox(restaurantAcceptOutbox, order.getOrderStatus(), sagaStatus);
-        updatePaymentOutbox(restaurantOrderDecisionResponse.getSagaId(), order.getOrderStatus(), sagaStatus);
+        orderSaga.updateRestaurantStatus(SagaStatus.PROCESSING);
 
         log.info("주문이 접수되었습니다. Order Id : {}", restaurantOrderDecisionResponse.getOrderId());
     }
@@ -87,27 +85,24 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
             return;
         }
 
-        Optional<RestaurantAcceptOutbox> restaurantAcceptOutboxResponse =
-                restaurantAcceptOutboxHelper.getRestaurantAcceptOutboxBySagaIdAndSagaStatus(
-                        restaurantOrderDecisionResponse.getSagaId(),
-                        SagaStatus.PROCESSING);
+        Optional<OrderSaga> orderSagaResponse =
+                orderSagaRepository.findById(restaurantOrderDecisionResponse.getSagaId());
 
-        if (restaurantAcceptOutboxResponse.isEmpty()) {
-            log.info("해당 Saga Id : {} 에 대한 Outbox 메시지가 이미 롤백되어 다시 처리하지 않습니다.",
+        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isRestaurantIn(SagaStatus.STARTED)) {
+            log.info("레스토랑 단계가 STARTED가 아니므로 접수 거절 메시지를 무시합니다. Saga Id : {}",
                     restaurantOrderDecisionResponse.getSagaId());
             return;
         }
 
-        RestaurantAcceptOutbox restaurantAcceptOutbox = restaurantAcceptOutboxResponse.get();
+        OrderSaga orderSaga = orderSagaResponse.get();
 
         Order order = findOrder(restaurantOrderDecisionResponse.getOrderId());
 
         if (order.getOrderStatus() == OrderStatus.APPROVED
                 || order.getOrderStatus() == OrderStatus.CANCELLED
                 || order.getOrderStatus() == OrderStatus.CANCELLING) {
-            log.info("주문이 이미 {} 상태입니다. Outbox 업데이트를 생략합니다. Order Id : {}", order.getOrderStatus().name(),
+            log.info("주문이 이미 {} 상태입니다. 접수 거절 처리를 생략합니다. Order Id : {}", order.getOrderStatus().name(),
                     restaurantOrderDecisionResponse.getOrderId());
-
             return;
         }
 
@@ -116,7 +111,8 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
         SagaStatus sagaStatus =
                 OrderStatusToSagaStatus.orderStatusToSagaStatus(orderCancelledEvent.getOrder().getOrderStatus());
 
-        updateAcceptOutbox(restaurantAcceptOutbox, orderCancelledEvent.getOrder().getOrderStatus(), sagaStatus);
+        orderSaga.updateRestaurantStatus(SagaStatus.FAILED);
+        orderSaga.updatePaymentStatus(SagaStatus.COMPENSATING);
 
         paymentOutboxHelper.savePaymentOutboxMessage(
                 orderDataMapper.orderCancelledEventToOrderPaymentEventPayload(orderCancelledEvent,
@@ -154,28 +150,6 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
         log.info("주문 접수 완료. Order Id : {}", order.getId());
     }
 
-    private void updateAcceptOutbox(RestaurantAcceptOutbox restaurantAcceptOutbox,
-                                    OrderStatus orderStatus, SagaStatus sagaStatus) {
-        restaurantAcceptOutbox.updateProcessedAt(ZonedDateTime.now());
-        restaurantAcceptOutbox.updateOrderStatus(orderStatus);
-        restaurantAcceptOutbox.updateSagaStatus(sagaStatus);
-    }
-
-    private void updatePaymentOutbox(UUID sagaId, OrderStatus orderStatus, SagaStatus sagaStatus) {
-        Optional<PaymentOutbox> paymentOutboxResponse =
-                paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.PROCESSING);
-
-        if (paymentOutboxResponse.isEmpty()) {
-            throw new OrderApplicationException(
-                    "SagaStatus가 " + SagaStatus.PROCESSING.name() + " 상태인 PaymentOutbox를 찾지 못했습니다.");
-        }
-
-        PaymentOutbox paymentOutbox = paymentOutboxResponse.get();
-        paymentOutbox.updateProcessedAt(ZonedDateTime.now());
-        paymentOutbox.updateOrderStatus(orderStatus);
-        paymentOutbox.updateSagaStatus(sagaStatus);
-    }
-
     private Order findOrder(UUID orderId) {
         Optional<Order> order = orderRepository.findById(orderId);
 
@@ -185,4 +159,5 @@ public class OrderRestaurantAcceptService implements SagaStep<RestaurantOrderDec
         }
         return order.get();
     }
+
 }

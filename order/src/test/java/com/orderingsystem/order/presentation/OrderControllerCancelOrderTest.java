@@ -7,12 +7,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.orderingsystem.common.domain.Money;
 import com.orderingsystem.common.domain.status.OrderStatus;
+import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.order.domain.model.Customer;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.OrderItem;
+import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.CustomerRepository;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.PaymentOutboxRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.Jwts.SIG;
 import io.jsonwebtoken.io.Decoders;
@@ -56,6 +60,9 @@ class OrderControllerCancelOrderTest {
     private PaymentOutboxRepository paymentOutboxRepository;
 
     @Autowired
+    private OrderSagaRepository orderSagaRepository;
+
+    @Autowired
     private MockMvc mockMvc;
 
     @Value("${jwt.issuer}")
@@ -79,6 +86,7 @@ class OrderControllerCancelOrderTest {
         orderRepository.deleteAllInBatch();
         customerRepository.deleteAllInBatch();
         paymentOutboxRepository.deleteAllInBatch();
+        orderSagaRepository.deleteAllInBatch();
     }
 
     @DisplayName("주문을 한 유저가 주문 취소를 요청하면 PENDING, PAID, ACCEPTED 상태라면 주문 취소를 접수한다.")
@@ -105,6 +113,9 @@ class OrderControllerCancelOrderTest {
 
         orderRepository.save(order);
 
+        UUID sagaId = UUID.randomUUID();
+        orderSagaRepository.save(OrderSaga.start(sagaId, order.getId(), false));
+
         String token = buildToken(customerId);
 
         //when
@@ -119,7 +130,12 @@ class OrderControllerCancelOrderTest {
         assertThat(afterOrder).isPresent();
         assertThat(afterOrder.get().getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
 
-        assertThat(paymentOutboxRepository.count()).isOne();
+        assertThat(orderSagaRepository.findById(sagaId).orElseThrow().getPaymentStatus())
+                .isEqualTo(SagaStatus.COMPENSATING);
+
+        List<PaymentOutbox> paymentOutboxes = paymentOutboxRepository.findAll();
+        assertThat(paymentOutboxes).hasSize(1);
+        assertThat(paymentOutboxes.get(0).getSagaId()).isEqualTo(sagaId);
     }
 
     private static Stream<Arguments> provideCancellableOrderStatuses() {
