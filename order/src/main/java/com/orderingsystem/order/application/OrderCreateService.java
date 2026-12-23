@@ -12,8 +12,10 @@ import com.orderingsystem.order.domain.event.OrderCreateEvent;
 import com.orderingsystem.order.domain.exception.OrderDomainException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.OrderAddress;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderAddressRepository;
 import com.orderingsystem.order.domain.repository.OrderRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import com.orderingsystem.order.domain.service.OrderValidateAndInitiateService;
 import java.util.List;
 import java.util.UUID;
@@ -33,6 +35,7 @@ public class OrderCreateService {
     private final OrderAddressRepository orderAddressRepository;
     private final PaymentOutboxHelper paymentOutboxHelper;
     private final CouponOutboxHelper couponOutboxHelper;
+    private final OrderSagaRepository orderSagaRepository;
 
     @Transactional
     public OrderCreateEvent createOrder(CreateOrderApplicationRequest createOrderRequest, List<String> failureMessages,
@@ -87,6 +90,7 @@ public class OrderCreateService {
         OrderPaymentEventPayload paymentPayload =
                 createPaymentPayload(orderCreateEvent, sagaId, couponValidationResponse, hasCoupon);
 
+        orderSagaRepository.save(OrderSaga.start(sagaId, orderCreateEvent.getOrder().getId(), hasCoupon));
         paymentOutboxHelper.savePaymentOutboxMessage(paymentPayload, orderStatus, sagaStatus, sagaId);
 
         if (hasCoupon) {
