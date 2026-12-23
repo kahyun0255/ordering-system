@@ -5,7 +5,6 @@ import java.util.UUID;
 
 public interface RestaurantInfoView {
     UUID getRestaurantId();
-    String getRestaurantName();
     RestaurantStatus getRestaurantStaus();
     UUID getProductId();
     String getProductName();

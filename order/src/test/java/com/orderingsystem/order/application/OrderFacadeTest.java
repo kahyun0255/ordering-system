@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 
 import com.orderingsystem.common.domain.Money;
 import com.orderingsystem.common.domain.status.OrderStatus;
+import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.order.application.dto.request.CreateOrderApplicationRequest;
 import com.orderingsystem.order.application.dto.request.OrderAddressApplicationRequest;
 import com.orderingsystem.order.application.dto.request.OrderItemApplicationRequest;
@@ -28,6 +29,7 @@ import com.orderingsystem.order.domain.model.Customer;
 import com.orderingsystem.order.domain.repository.CustomerRepository;
 import com.orderingsystem.order.domain.repository.outbox.CouponOutboxRepository;
 import com.orderingsystem.order.domain.repository.outbox.PaymentOutboxRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -62,6 +64,9 @@ class OrderFacadeTest {
     @Autowired
     private CouponOutboxRepository couponOutboxRepository;
 
+    @Autowired
+    private OrderSagaRepository orderSagaRepository;
+
     @MockitoBean
     private RestaurantApi restaurantApi;
 
@@ -75,6 +80,7 @@ class OrderFacadeTest {
     void tearDown() {
         customerRepository.deleteAllInBatch();
         paymentOutboxRepository.deleteAllInBatch();
+        orderSagaRepository.deleteAllInBatch();
     }
 
     @BeforeEach
@@ -111,6 +117,12 @@ class OrderFacadeTest {
 
         assertThat(paymentOutboxRepository.count()).isEqualTo(1L);
         assertThat(couponOutboxRepository.count()).isEqualTo(1L);
+
+        assertThat(orderSagaRepository.findAll()).singleElement().satisfies(orderSaga -> {
+            assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.STARTED);
+            assertThat(orderSaga.getCouponStatus()).isEqualTo(SagaStatus.STARTED);
+            assertThat(orderSaga.getRestaurantStatus()).isNull();
+        });
     }
 
     @DisplayName("주문 물품이 2개이고 쿠폰 검증 및 레스토랑 검증에 성공하면, 주문 생성에 성공한다.")
@@ -132,6 +144,12 @@ class OrderFacadeTest {
 
         assertThat(paymentOutboxRepository.count()).isEqualTo(1L);
         assertThat(couponOutboxRepository.count()).isEqualTo(1L);
+
+        assertThat(orderSagaRepository.findAll()).singleElement().satisfies(orderSaga -> {
+            assertThat(orderSaga.getPaymentStatus()).isEqualTo(SagaStatus.STARTED);
+            assertThat(orderSaga.getCouponStatus()).isEqualTo(SagaStatus.STARTED);
+            assertThat(orderSaga.getRestaurantStatus()).isNull();
+        });
     }
 
     @DisplayName("주문자가 존재하지 않을 경우, 주문 생성에 실패한다.")

@@ -3,22 +3,23 @@ package com.orderingsystem.order.application;
 import static com.orderingsystem.common.domain.status.OrderStatus.CANCELLING;
 
 import com.orderingsystem.common.domain.status.OrderStatus;
+import com.orderingsystem.common.domain.status.PaymentStatus;
 import com.orderingsystem.common.saga.SagaConstants;
 import com.orderingsystem.common.saga.SagaStatus;
 import com.orderingsystem.common.saga.SagaStep;
 import com.orderingsystem.order.application.dto.response.PaymentResponse;
 import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.outbox.coupon.CouponOutboxHelper;
-import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
 import com.orderingsystem.order.application.outbox.product.ProductOutboxHelper;
 import com.orderingsystem.order.application.outbox.restaurant.RestaurantAcceptOutboxHelper;
 import com.orderingsystem.order.domain.event.OrderPaidEvent;
 import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
-import com.orderingsystem.order.domain.model.outbox.PaymentOutbox;
+import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
 import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
+import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,28 +34,26 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderPaymentService implements SagaStep<PaymentResponse> {
 
     private final OrderRepository orderRepository;
-    private final PaymentOutboxHelper paymentOutboxHelper;
     private final RestaurantAcceptOutboxHelper restaurantAcceptOutboxHelper;
     private final OrderDataMapper orderDataMapper;
     private final ProcessedMessageRepository processedMessageRepository;
     private final ProductOutboxHelper productOutboxHelper;
     private final CouponOutboxHelper couponOutboxHelper;
+    private final OrderSagaRepository orderSagaRepository;
 
     @Override
     @Transactional
     public void process(PaymentResponse paymentResponse) {
         log.info("해당 주문의 결제 처리를 시작합니다. Order Id : {}", paymentResponse.getOrderId());
 
-        Optional<PaymentOutbox> paymentOutboxMessageResponse = paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(
-                paymentResponse.getSagaId(),
-                SagaStatus.STARTED);
+        Optional<OrderSaga> orderSagaResponse = orderSagaRepository.findById(paymentResponse.getSagaId());
 
-        if (paymentOutboxMessageResponse.isEmpty()) {
-            log.info("STARTED 상태의 PaymentOutbox 없음. SagaId: {}", paymentResponse.getSagaId());
+        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isPaymentIn(SagaStatus.STARTED)){
+            log.info("결제 단계가 STARTED가 아니므로 결제 완료 메시지를 처리하지 않습니다. SagaId : [{}]", paymentResponse.getSagaId());
             return;
         }
 
-        PaymentOutbox paymentOutboxMessage = paymentOutboxMessageResponse.get();
+        OrderSaga orderSaga = orderSagaResponse.get();
 
         Order order = findOrder(paymentResponse.getOrderId());
 
@@ -72,26 +71,19 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
         boolean hasCoupon = order.hasCoupon();
 
         OrderPaidEvent orderPaidEvent = order.pay();
+        orderSaga.updatePaymentStatus(SagaStatus.PROCESSING);
 
         SagaStatus sagaStatus =
                 OrderStatusToSagaStatus.orderStatusToSagaStatus(orderPaidEvent.getOrder().getOrderStatus());
 
-        if (hasCoupon) {
-            if (order.isCouponCompleted()) {
-                log.info("주문 결제 및 쿠폰 처리 완료. OrderId : [{}], SagaId : [{}]",
-                        paymentResponse.getOrderId(), paymentResponse.getSagaId());
-                sendToRestaurant(paymentResponse.getSagaId(), orderPaidEvent, sagaStatus, paymentOutboxMessage);
-            } else {
-                log.info("결제는 완료되었으나 쿠폰 처리 대기중. OrderId : [{}], SagaId : [{}]",
-                        paymentResponse.getOrderId(), paymentResponse.getSagaId());
-                updatePaymentOutboxMessage(paymentOutboxMessage, orderPaidEvent.getOrder().getOrderStatus(),
-                        sagaStatus);
-                return;
-            }
-        } else {
-            log.info("쿠폰 없는 주문 결제가 완료되었습니다. Order Id : {}", paymentResponse.getOrderId());
-            sendToRestaurant(paymentResponse.getSagaId(), orderPaidEvent, sagaStatus, paymentOutboxMessage);
+        if (hasCoupon && !order.isCouponCompleted()) {
+            log.info("결제는 완료되었으나 쿠폰 처리 대기중. OrderId : [{}], SagaId : [{}]",
+                    paymentResponse.getOrderId(), paymentResponse.getSagaId());
+            return;
         }
+
+        log.info("주문 결제 완료, 레스토랑 접수 요청. OrderId : [{}], SagaId : [{}]", paymentResponse.getOrderId(), paymentResponse.getSagaId());
+        sendToRestaurant(paymentResponse.getSagaId(), orderPaidEvent, sagaStatus, orderSaga);
     }
 
     @Override
@@ -99,30 +91,26 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
     public void rollback(PaymentResponse paymentResponse) {
         log.info("해당 주문의 주문 취소를 시작합니다. Order Id : {}", paymentResponse.getOrderId());
 
-        Optional<PaymentOutbox> paymentOutboxMessageResponse =
-                findPaymentOutboxForRollback(paymentResponse.getSagaId());
+        Optional<OrderSaga> orderSagaResponse = orderSagaRepository.findById(paymentResponse.getSagaId());
 
-        if (paymentOutboxMessageResponse.isEmpty()) {
-            log.warn("해당 Saga Id : {} 에 대한 롤백 대상 Outbox 메시지를 찾을 수 없습니다. 이미 롤백(COMPENSATED) 처리된 SAGA 일 수 있습니다.",
-                    paymentResponse.getSagaId());
+        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isPaymentIn(SagaStatus.STARTED, SagaStatus.PROCESSING, SagaStatus.COMPENSATING)){
+            log.warn("결제 단계가 롤백 가능한 상태가 아닙니다. 이미 롤백 처리된 사가일 수 있습니다. SagaId : [{}]", paymentResponse.getSagaId());
             return;
         }
 
-        PaymentOutbox paymentOutbox = paymentOutboxMessageResponse.get();
+        OrderSaga orderSaga = orderSagaResponse.get();
         Order order = findOrder(paymentResponse.getOrderId());
 
         if (checkAndMarkProcessed(paymentResponse, MessageType.PAYMENT_ROLLBACK)) {
             return;
         }
 
-        SagaStatus sagaStatus = OrderStatusToSagaStatus.orderStatusToSagaStatus(order.getOrderStatus());
-
         if (order.getOrderStatus() != OrderStatus.CANCELLED) {
             rollbackPaymentForOrder(order, paymentResponse);
 
-            log.info("결제 실패/취소로 인한 주문 취소 처리. Order Id : [{}]", order.getId());
+            log.info("결제 실패/취소로 인한 주문 취소 처리. OrderId : [{}]", order.getId());
 
-            sagaStatus = OrderStatusToSagaStatus.orderStatusToSagaStatus(order.getOrderStatus());
+            SagaStatus sagaStatus = OrderStatusToSagaStatus.orderStatusToSagaStatus(order.getOrderStatus());
 
             if (order.hasCoupon()) {
                 couponOutboxHelper.saveCouponOutboxMessage(
@@ -143,20 +131,9 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
         } else {
             log.info("주문이 이미 취소 상태이므로 추가적인 보상 트랜잭션 발행하지 않음. Order Id : [{}]", order.getId());
         }
-        updatePaymentOutboxMessage(paymentOutbox, order.getOrderStatus(), sagaStatus);
+        orderSaga.updatePaymentStatus(isPaymentFailed(paymentResponse)?SagaStatus.FAILED : SagaStatus.COMPENSATED);
 
         log.info("해당 주문의 주문 취소가 성공적으로 완료되었습니다. Order Id : {}", paymentResponse.getOrderId());
-    }
-
-    private Optional<PaymentOutbox> findPaymentOutboxForRollback(UUID sagaId) {
-        Optional<PaymentOutbox> sagaPaymentOutbox = paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(sagaId,
-                SagaStatus.STARTED, SagaStatus.PROCESSING);
-
-        if (sagaPaymentOutbox.isPresent()) {
-            return sagaPaymentOutbox;
-        }
-
-        return paymentOutboxHelper.getPaymentOutboxBySagaIdAndSagaStatus(sagaId, SagaStatus.COMPENSATING);
     }
 
     private boolean checkAndMarkProcessed(PaymentResponse paymentRequest, MessageType messageType) {
@@ -178,13 +155,6 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
         order.cancel(paymentResponse.getFailureMessages());
     }
 
-    private void updatePaymentOutboxMessage(PaymentOutbox paymentOutboxMessage, OrderStatus orderStatus,
-                                            SagaStatus sagaStatus) {
-        paymentOutboxMessage.updateProcessedAt(ZonedDateTime.now());
-        paymentOutboxMessage.updateOrderStatus(orderStatus);
-        paymentOutboxMessage.updateSagaStatus(sagaStatus);
-    }
-
     private Order findOrder(UUID orderId) {
         Optional<Order> order = orderRepository.findById(orderId);
 
@@ -196,8 +166,8 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
     }
 
     private void sendToRestaurant(UUID sagaId, OrderPaidEvent orderPaidEvent, SagaStatus sagaStatus,
-                                  PaymentOutbox paymentOutboxMessage) {
-        updatePaymentOutboxMessage(paymentOutboxMessage, orderPaidEvent.getOrder().getOrderStatus(), sagaStatus);
+                                  OrderSaga orderSaga) {
+        orderSaga.updateRestaurantStatus(SagaStatus.STARTED);
 
         restaurantAcceptOutboxHelper.saveRestaurantAcceptOutboxMessage(
                 orderDataMapper.orderPaidEventToRestaurantAcceptEventPayload(orderPaidEvent, sagaId),
@@ -205,6 +175,10 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
                 sagaStatus,
                 sagaId
         );
+    }
+
+    private boolean isPaymentFailed(PaymentResponse paymentResponse) {
+        return PaymentStatus.FAILED.name().equals(paymentResponse.getPaymentStatus());
     }
 
 }

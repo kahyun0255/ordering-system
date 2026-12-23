@@ -113,7 +113,7 @@ class OrderOutboxRepositoryTest {
         assertThat(orderOutboxRepository.count()).isEqualTo(6);
 
         //when
-        orderOutboxRepository.deleteOlderThan(ZonedDateTime.now().minusDays(3));
+        orderOutboxRepository.deleteOrderThan(ZonedDateTime.now().minusDays(3));
 
         //then
         assertThat(orderOutboxRepository.count()).isEqualTo(3);
