@@ -10,7 +10,7 @@ import com.orderingsystem.payment.application.PaymentService;
 import com.orderingsystem.payment.application.exception.PaymentApplicationException;
 import com.orderingsystem.payment.infra.kafka.message.PaymentRequestDebeziumMessage;
 import com.orderingsystem.payment.infra.kafka.message.PaymentRequestMessage;
-import java.sql.SQLException;
+import com.orderingsystem.persistence.DuplicateKeyExceptions;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
@@ -61,13 +61,11 @@ public class PaymentRequestKafkaListener implements KafkaSingleConsumer<String> 
             log.error("PaymentRequestMessage Json 파싱에 실패했습니다. offset : {}", offset, e);
             throw new PaymentApplicationException("PaymentRequestMessage Json 파싱 실패", e);
         } catch (DataAccessException e) {
-            Throwable root = e.getRootCause();
-            if (root instanceof SQLException sqlEx && "23000".equals(sqlEx.getSQLState())
-                    && sqlEx.getErrorCode() == 1062) {
-                //NO-OP
-                log.warn("유니크 제약 위반 발생. Sql Status : {}", sqlEx.getSQLState());
+            if (DuplicateKeyExceptions.isDuplicateKey(e)) {
+                // 이미 처리된 메시지를 다시 받은 경우라 재시도하지 않고 건너뜀 (NO-OP)
+                log.warn("유니크 제약 위반 발생. 이미 처리된 메시지로 보고 건너뜁니다. offset : {}", offset);
             } else {
-                // 낙관적 락 충돌(OptimisticLockingFailureException)도 여기서 던져져 ErrorHandler가 재시도 후 DLT로 보낸다
+                // 낙관적 락 충돌(OptimisticLockingFailureException)도 여기서 던져져 ErrorHandler가 재시도 후 DLT로 보냄
                 throw new PaymentApplicationException("DB 예외 발생", e);
             }
         }
