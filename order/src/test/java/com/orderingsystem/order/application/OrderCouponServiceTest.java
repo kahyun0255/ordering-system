@@ -28,6 +28,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Answers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -38,7 +39,7 @@ class OrderCouponServiceTest {
     @InjectMocks
     private OrderCouponService orderCouponService;
 
-    @Mock
+    @Mock(answer = Answers.CALLS_REAL_METHODS)
     private OrderRepository orderRepository;
 
     @Mock

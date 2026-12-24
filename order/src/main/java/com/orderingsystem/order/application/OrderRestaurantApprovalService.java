@@ -9,7 +9,6 @@ import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.outbox.coupon.CouponOutboxHelper;
 import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
 import com.orderingsystem.order.domain.event.OrderRejectedEvent;
-import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
@@ -50,7 +49,7 @@ public class OrderRestaurantApprovalService {
         }
 
         OrderSaga orderSaga = orderSagaResponse.get();
-        Order order = findOrder(response.getOrderId());
+        Order order = orderRepository.getOrThrow(response.getOrderId());
 
         if (isCancelInProgress(order)) {
             return;
@@ -85,7 +84,7 @@ public class OrderRestaurantApprovalService {
         }
 
         OrderSaga orderSaga = orderSagaResponse.get();
-        Order order = findOrder(response.getOrderId());
+        Order order = orderRepository.getOrThrow(response.getOrderId());
 
         if (isCancelInProgress(order)) {
             return;
@@ -128,7 +127,7 @@ public class OrderRestaurantApprovalService {
         }
 
         OrderSaga orderSaga = orderSagaResponse.get();
-        Order order = findOrder(response.getOrderId());
+        Order order = orderRepository.getOrThrow(response.getOrderId());
         order.reject();
 
         SagaStatus sagaStatus = OrderStatusToSagaStatus.orderStatusToSagaStatus(order.getOrderStatus());
@@ -163,16 +162,6 @@ public class OrderRestaurantApprovalService {
     private Optional<OrderSaga> findSagaWithRestaurantStatus(UUID sagaId, SagaStatus restaurantStatus) {
         return orderSagaRepository.findById(sagaId)
                 .filter(orderSaga -> orderSaga.isRestaurantIn(restaurantStatus));
-    }
-
-    private Order findOrder(UUID orderId) {
-        Optional<Order> order = orderRepository.findById(orderId);
-
-        if (order.isEmpty()) {
-            log.error("주문 정보를 찾을 수 없습니다. Order Id : {}", orderId);
-            throw new OrderNotFoundException("주문 정보를 찾을 수 없습니다.");
-        }
-        return order.get();
     }
 
 }

@@ -139,7 +139,7 @@ class OrderPaymentServiceProcessTest {
         //when, then
         assertThatThrownBy(() -> orderPaymentService.process(paymentResponse))
                 .isInstanceOf(OrderNotFoundException.class)
-                .hasMessage("주문을 찾을 수 없습니다. Order Id : " + orderId);
+                .hasMessage("주문 정보를 찾을 수 없습니다.");
     }
 
     @DisplayName("사가가 없으면 결제 완료 메시지를 처리하지 않는다.")

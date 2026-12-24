@@ -9,7 +9,6 @@ import com.orderingsystem.order.application.dto.response.CouponResponse;
 import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
 import com.orderingsystem.order.application.outbox.restaurant.RestaurantAcceptOutboxHelper;
-import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
@@ -51,7 +50,7 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
 
         OrderSaga orderSaga = orderSagaResponse.get();
 
-        Order order = findOrder(orderId);
+        Order order = orderRepository.getOrThrow(orderId);
 
         if (order.getOrderStatus() == OrderStatus.APPROVED
                 || order.getOrderStatus() == OrderStatus.CANCELLED
@@ -102,7 +101,7 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
         }
 
         OrderSaga orderSaga = orderSagaResponse.get();
-        Order order = findOrder(orderId);
+        Order order = orderRepository.getOrThrow(orderId);
 
         if (idempotencyChecker.isAlreadyProcessed(couponResponse.getId(), MessageType.COUPON_ROLLBACK)) {
             return;
@@ -129,16 +128,6 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
         }
 
         orderSaga.updateCouponStatus(nextSagaStatus);
-    }
-
-    private Order findOrder(UUID orderId) {
-        Optional<Order> order = orderRepository.findById(orderId);
-
-        if (order.isEmpty()) {
-            log.error("주문을 찾을 수 없습니다. Order Id : {}", orderId);
-            throw new OrderNotFoundException("주문을 찾을 수 없습니다. Order Id : " + orderId);
-        }
-        return order.get();
     }
 
 }

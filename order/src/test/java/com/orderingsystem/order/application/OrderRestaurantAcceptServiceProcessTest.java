@@ -91,7 +91,7 @@ class OrderRestaurantAcceptServiceProcessTest {
         //when, then
         assertThatThrownBy(() -> orderRestaurantAcceptService.process(request))
                 .isInstanceOf(OrderNotFoundException.class)
-                .hasMessage("주문 정보를 찾을 수 없습니다. Order Id : " + orderId);
+                .hasMessage("주문 정보를 찾을 수 없습니다.");
     }
 
     @DisplayName("결제 단계가 PROCESSING이 아니면 예외가 발생한다.")

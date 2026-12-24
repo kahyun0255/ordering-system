@@ -62,7 +62,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ErrorDTO> handleNotFoundException(NotFoundException e) {
-        log.error(e.getMessage());
+        log.warn(e.getMessage());
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ErrorDTO.builder()
