@@ -1,5 +1,6 @@
 package com.orderingsystem.payment.infra.kafka.listener;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -41,6 +43,7 @@ class PaymentRequestKafkaListenerTest {
 
     private static final String MESSAGE = "message";
     private static final String PAYLOAD = "payload";
+    private static final UUID MESSAGE_ID = UUID.randomUUID();
 
     @Mock
     private ObjectMapper objectMapper;
@@ -63,6 +66,7 @@ class PaymentRequestKafkaListenerTest {
         given(debeziumMessage.getOp()).willReturn(DebeziumOp.CREATE.getValue());
         given(debeziumMessage.getAfter()).willReturn(after);
         given(after.getPayload()).willReturn(PAYLOAD);
+        given(after.getId()).willReturn(MESSAGE_ID.toString());
         given(objectMapper.readValue(PAYLOAD, PaymentRequestMessage.class)).willReturn(rollbackRequestMessage());
     }
 
@@ -163,9 +167,23 @@ class PaymentRequestKafkaListenerTest {
                 .doesNotThrowAnyException();
     }
 
+    @Test
+    @DisplayName("Debezium 메시지의 outbox 행 id를 결제 취소 요청의 메시지 id로 넘긴다")
+    void shouldPassOutboxRowIdAsMessageId_whenCancellingPayment() {
+        //given
+        given(after.getOrderStatus()).willReturn(OrderStatus.CANCELLING.name());
+        ArgumentCaptor<PaymentRequest> captor = ArgumentCaptor.forClass(PaymentRequest.class);
+
+        //when
+        paymentRequestKafkaListener.receive(MESSAGE, "key", 0, 0L);
+
+        //then
+        then(paymentService).should().cancelPayment(captor.capture(), eq(OrderStatus.CANCELLING));
+        assertThat(captor.getValue().getId()).isEqualTo(MESSAGE_ID);
+    }
+
     private PaymentRequestMessage rollbackRequestMessage() {
         return PaymentRequestMessage.builder()
-                .id(UUID.randomUUID())
                 .sagaId(UUID.randomUUID())
                 .orderId(UUID.randomUUID())
                 .customerId(UUID.randomUUID())

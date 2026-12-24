@@ -13,14 +13,11 @@ import com.orderingsystem.order.application.outbox.coupon.CouponOutboxHelper;
 import com.orderingsystem.order.application.outbox.product.ProductOutboxHelper;
 import com.orderingsystem.order.application.outbox.restaurant.RestaurantAcceptOutboxHelper;
 import com.orderingsystem.order.domain.event.OrderPaidEvent;
-import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
-import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -36,10 +33,10 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
     private final OrderRepository orderRepository;
     private final RestaurantAcceptOutboxHelper restaurantAcceptOutboxHelper;
     private final OrderDataMapper orderDataMapper;
-    private final ProcessedMessageRepository processedMessageRepository;
     private final ProductOutboxHelper productOutboxHelper;
     private final CouponOutboxHelper couponOutboxHelper;
     private final OrderSagaRepository orderSagaRepository;
+    private final IdempotencyChecker idempotencyChecker;
 
     @Override
     @Transactional
@@ -55,7 +52,7 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
 
         OrderSaga orderSaga = orderSagaResponse.get();
 
-        Order order = findOrder(paymentResponse.getOrderId());
+        Order order = orderRepository.getOrThrow(paymentResponse.getOrderId());
 
         if (order.getOrderStatus() == OrderStatus.APPROVED
                 || order.getOrderStatus() == OrderStatus.CANCELLED
@@ -64,7 +61,7 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
             return;
         }
 
-        if (checkAndMarkProcessed(paymentResponse, MessageType.PAYMENT_COMPLETE)) {
+        if (idempotencyChecker.isAlreadyProcessed(paymentResponse.getId(), MessageType.PAYMENT_COMPLETE)) {
             return;
         }
 
@@ -99,9 +96,9 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
         }
 
         OrderSaga orderSaga = orderSagaResponse.get();
-        Order order = findOrder(paymentResponse.getOrderId());
+        Order order = orderRepository.getOrThrow(paymentResponse.getOrderId());
 
-        if (checkAndMarkProcessed(paymentResponse, MessageType.PAYMENT_ROLLBACK)) {
+        if (idempotencyChecker.isAlreadyProcessed(paymentResponse.getId(), MessageType.PAYMENT_ROLLBACK)) {
             return;
         }
 
@@ -136,33 +133,8 @@ public class OrderPaymentService implements SagaStep<PaymentResponse> {
         log.info("해당 주문의 주문 취소가 성공적으로 완료되었습니다. Order Id : {}", paymentResponse.getOrderId());
     }
 
-    private boolean checkAndMarkProcessed(PaymentResponse paymentRequest, MessageType messageType) {
-        int inserted = processedMessageRepository.insertIgnore(
-                paymentRequest.getId(),
-                messageType.name(),
-                ZonedDateTime.now()
-        );
-
-        if (inserted == 0) {
-            log.info("이미 {} 메시지가 처리되었습니다. Order Id : {}, Saga Id : {}",
-                    messageType, paymentRequest.getOrderId(), paymentRequest.getSagaId());
-            return true;
-        }
-        return false;
-    }
-
     private void rollbackPaymentForOrder(Order order, PaymentResponse paymentResponse) {
         order.cancel(paymentResponse.getFailureMessages());
-    }
-
-    private Order findOrder(UUID orderId) {
-        Optional<Order> order = orderRepository.findById(orderId);
-
-        if (order.isEmpty()) {
-            log.error("주문을 찾을 수 없습니다. Order Id : {}", orderId);
-            throw new OrderNotFoundException("주문을 찾을 수 없습니다. Order Id : " + orderId);
-        }
-        return order.get();
     }
 
     private void sendToRestaurant(UUID sagaId, OrderPaidEvent orderPaidEvent, SagaStatus sagaStatus,

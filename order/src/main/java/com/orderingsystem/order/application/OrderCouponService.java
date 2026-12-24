@@ -9,14 +9,11 @@ import com.orderingsystem.order.application.dto.response.CouponResponse;
 import com.orderingsystem.order.application.mapper.OrderDataMapper;
 import com.orderingsystem.order.application.outbox.payment.PaymentOutboxHelper;
 import com.orderingsystem.order.application.outbox.restaurant.RestaurantAcceptOutboxHelper;
-import com.orderingsystem.order.domain.exception.OrderNotFoundException;
 import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
-import java.time.ZonedDateTime;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -30,11 +27,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderCouponService implements SagaStep<CouponResponse> {
 
     private final OrderRepository orderRepository;
-    private final ProcessedMessageRepository processedMessageRepository;
     private final RestaurantAcceptOutboxHelper restaurantAcceptOutboxHelper;
     private final OrderDataMapper orderDataMapper;
     private final PaymentOutboxHelper paymentOutboxHelper;
     private final OrderSagaRepository orderSagaRepository;
+    private final IdempotencyChecker idempotencyChecker;
 
     @Override
     @Transactional
@@ -46,14 +43,14 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
 
         Optional<OrderSaga> orderSagaResponse = orderSagaRepository.findById(sagaId);
 
-        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isCouponIn(SagaStatus.STARTED)){
+        if (orderSagaResponse.isEmpty() || !orderSagaResponse.get().isCouponIn(SagaStatus.STARTED)) {
             log.info("쿠폰 단계가 STARTED가 아니므로 쿠폰 성공 메시지를 처리하지 않습니다. SagaId : [{}]", couponResponse.getSagaId());
             return;
         }
 
         OrderSaga orderSaga = orderSagaResponse.get();
 
-        Order order = findOrder(orderId);
+        Order order = orderRepository.getOrThrow(orderId);
 
         if (order.getOrderStatus() == OrderStatus.APPROVED
                 || order.getOrderStatus() == OrderStatus.CANCELLED
@@ -62,7 +59,7 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
             return;
         }
 
-        if (checkAndMarkProcessed(couponResponse, MessageType.COUPON_COMPLETE)) {
+        if (idempotencyChecker.isAlreadyProcessed(couponResponse.getId(), MessageType.COUPON_COMPLETE)) {
             return;
         }
 
@@ -104,9 +101,9 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
         }
 
         OrderSaga orderSaga = orderSagaResponse.get();
-        Order order = findOrder(orderId);
+        Order order = orderRepository.getOrThrow(orderId);
 
-        if (checkAndMarkProcessed(couponResponse, MessageType.COUPON_ROLLBACK)) {
+        if (idempotencyChecker.isAlreadyProcessed(couponResponse.getId(), MessageType.COUPON_ROLLBACK)) {
             return;
         }
 
@@ -131,31 +128,6 @@ public class OrderCouponService implements SagaStep<CouponResponse> {
         }
 
         orderSaga.updateCouponStatus(nextSagaStatus);
-    }
-
-    private Order findOrder(UUID orderId) {
-        Optional<Order> order = orderRepository.findById(orderId);
-
-        if (order.isEmpty()) {
-            log.error("주문을 찾을 수 없습니다. Order Id : {}", orderId);
-            throw new OrderNotFoundException("주문을 찾을 수 없습니다. Order Id : " + orderId);
-        }
-        return order.get();
-    }
-
-    private boolean checkAndMarkProcessed(CouponResponse couponResponse, MessageType messageType) {
-        int inserted = processedMessageRepository.insertIgnore(
-                couponResponse.getId(),
-                messageType.name(),
-                ZonedDateTime.now()
-        );
-
-        if (inserted == 0) {
-            log.info("이미 {} 메시지가 처리되었습니다. Order Id : {}, Saga Id : {}",
-                    messageType, couponResponse.getOrderId(), couponResponse.getSagaId());
-            return true;
-        }
-        return false;
     }
 
 }

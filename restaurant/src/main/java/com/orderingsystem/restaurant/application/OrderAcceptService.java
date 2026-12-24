@@ -17,9 +17,7 @@ import com.orderingsystem.restaurant.domain.model.RestaurantInfoView;
 import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
 import com.orderingsystem.restaurant.domain.repository.RestaurantRepository;
-import com.orderingsystem.restaurant.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.restaurant.domain.service.RestaurantValidateOrderService;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +34,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class OrderAcceptService {
 
-    private final ProcessedMessageRepository processedMessageRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
     private final RestaurantRepository restaurantRepository;
     private final RestaurantValidateOrderService restaurantValidateOrderService;
@@ -44,16 +41,11 @@ public class OrderAcceptService {
     private final OrderOutboxHelper orderOutboxHelper;
     private final RestaurantDataMapper restaurantDataMapper;
     private final StockCachePort stockCachePort;
+    private final IdempotencyChecker idempotencyChecker;
 
     @Transactional
     public void accept(ApprovalRequest approvalRequest) {
-        int inserted = processedMessageRepository.insertIgnore(
-                approvalRequest.getId(),
-                MessageType.ORDER_APPROVAL.name(),
-                ZonedDateTime.now()
-        );
-
-        if (inserted == 0) {
+        if (idempotencyChecker.isAlreadyProcessed(approvalRequest.getId(), MessageType.ORDER_APPROVAL)) {
             log.info("이미 처리된 Order Approval 메시지입니다. Saga Id : {}, Message Id : {}",
                     approvalRequest.getSagaId(), approvalRequest.getId());
             return;

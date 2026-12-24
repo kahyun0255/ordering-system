@@ -3,6 +3,7 @@ package com.orderingsystem.payment.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -24,7 +25,6 @@ import com.orderingsystem.payment.domain.repository.CreditEntryRepository;
 import com.orderingsystem.payment.domain.repository.CreditHistoryRepository;
 import com.orderingsystem.payment.domain.repository.PaymentRepository;
 import com.orderingsystem.payment.domain.repository.outbox.OrderOutboxRepository;
-import com.orderingsystem.payment.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.payment.domain.service.PaymentValidateAndCancelService;
 import com.orderingsystem.payment.domain.service.PaymentValidateAndInitiateService;
 import java.math.BigDecimal;
@@ -67,7 +67,7 @@ class PaymentServicePersistenceTest {
     @Mock private OrderOutboxHelper orderOutboxHelper;
     @Mock private PaymentDataMapper paymentDataMapper;
     @Mock private PaymentValidateAndCancelService paymentValidateAndCancelService;
-    @Mock private ProcessedMessageRepository processedMessageRepository;
+    @Mock private IdempotencyChecker idempotencyChecker;
     @Mock private OrderOutboxRepository orderOutboxRepository;
 
     @InjectMocks
@@ -103,7 +103,7 @@ class PaymentServicePersistenceTest {
                 .totalCreditAmount(originalBalance)
                 .build();
 
-        when(processedMessageRepository.insertIgnore(any(), any(), any())).thenReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(any(), any())).willReturn(false);
     }
 
     private PaymentRequest paymentRequest() {

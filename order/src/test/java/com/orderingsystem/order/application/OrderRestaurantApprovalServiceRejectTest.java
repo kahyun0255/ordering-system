@@ -23,10 +23,8 @@ import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.time.Instant;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -36,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.Answers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -43,11 +42,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class OrderRestaurantApprovalServiceRejectTest {
 
-    @Mock
+    @Mock(answer = Answers.CALLS_REAL_METHODS)
     private OrderRepository orderRepository;
 
     @Mock
-    private ProcessedMessageRepository processedMessageRepository;
+    private IdempotencyChecker idempotencyChecker;
 
     @Mock
     private PaymentOutboxHelper paymentOutboxHelper;
@@ -76,8 +75,7 @@ class OrderRestaurantApprovalServiceRejectTest {
         OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING);
         OrderPaymentEventPayload paymentEventPayload = mock(OrderPaymentEventPayload.class);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_REJECT.name()),
-                any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_REJECT)).willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
         given(orderDataMapper.orderRejectedEventToOrderPaymentEventPayload(any(OrderRejectedEvent.class), eq(sagaId)))
@@ -98,8 +96,7 @@ class OrderRestaurantApprovalServiceRejectTest {
     @Test
     void shouldNotProcessRejection_whenMessageAlreadyHandled() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_REJECT.name()),
-                any(ZonedDateTime.class))).willReturn(0);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_REJECT)).willReturn(true);
 
         //when
         orderRestaurantApprovalService.rejecting(rejectedResponse());
@@ -115,8 +112,7 @@ class OrderRestaurantApprovalServiceRejectTest {
     @EnumSource(value = SagaStatus.class, names = {"PROCESSING"}, mode = EnumSource.Mode.EXCLUDE)
     void shouldSkipRejection_whenRestaurantStepIsNotProcessing(SagaStatus restaurantStatus) {
         //given
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_REJECT.name()),
-                any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_REJECT)).willReturn(false);
         given(orderSagaRepository.findById(sagaId))
                 .willReturn(Optional.of(sagaOf(SagaStatus.PROCESSING, restaurantStatus)));
 
@@ -136,8 +132,7 @@ class OrderRestaurantApprovalServiceRejectTest {
         Order order = orderOf(orderStatus, null);
         OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_REJECT.name()),
-                any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_REJECT)).willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
@@ -159,8 +154,7 @@ class OrderRestaurantApprovalServiceRejectTest {
         orderSaga.updateCouponStatus(SagaStatus.SUCCEEDED);
         OrderCouponEventPayload couponEventPayload = mock(OrderCouponEventPayload.class);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.PAYMENT_ROLLBACK.name()),
-                any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.PAYMENT_ROLLBACK)).willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
         given(orderDataMapper.orderToCouponRollbackEventPayload(order, sagaId)).willReturn(couponEventPayload);
@@ -184,8 +178,7 @@ class OrderRestaurantApprovalServiceRejectTest {
         Order order = orderOf(OrderStatus.REJECTING, null);
         OrderSaga orderSaga = sagaOf(SagaStatus.COMPENSATING, SagaStatus.COMPENSATING);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.PAYMENT_ROLLBACK.name()),
-                any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.PAYMENT_ROLLBACK)).willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
@@ -202,8 +195,7 @@ class OrderRestaurantApprovalServiceRejectTest {
     @Test
     void shouldNotProcessRefund_whenMessageAlreadyHandled() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.PAYMENT_ROLLBACK.name()),
-                any(ZonedDateTime.class))).willReturn(0);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.PAYMENT_ROLLBACK)).willReturn(true);
 
         //when
         orderRestaurantApprovalService.reject(refundedResponse());
@@ -218,8 +210,7 @@ class OrderRestaurantApprovalServiceRejectTest {
     @Test
     void shouldSkipRefund_whenRestaurantStepIsNotCompensating() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.PAYMENT_ROLLBACK.name()),
-                any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.PAYMENT_ROLLBACK)).willReturn(false);
         given(orderSagaRepository.findById(sagaId))
                 .willReturn(Optional.of(sagaOf(SagaStatus.COMPENSATING, SagaStatus.PROCESSING)));
 

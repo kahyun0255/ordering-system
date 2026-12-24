@@ -2,7 +2,6 @@ package com.orderingsystem.restaurant.application;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.mock;
@@ -22,11 +21,9 @@ import com.orderingsystem.restaurant.domain.model.RestaurantStatus;
 import com.orderingsystem.restaurant.domain.model.outbox.MessageType;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
 import com.orderingsystem.restaurant.domain.repository.RestaurantRepository;
-import com.orderingsystem.restaurant.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.restaurant.domain.service.RestaurantValidateOrderService;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -45,7 +42,7 @@ import org.springframework.context.ApplicationEventPublisher;
 class OrderAcceptServiceTest {
 
     @Mock
-    private ProcessedMessageRepository processedMessageRepository;
+    private IdempotencyChecker idempotencyChecker;
 
     @Mock
     private ApplicationEventPublisher applicationEventPublisher;
@@ -144,8 +141,7 @@ class OrderAcceptServiceTest {
         Restaurant restaurant = mock(Restaurant.class);
         RestaurantInfoView restaurantInfoView = mock(RestaurantInfoView.class);
 
-        given(processedMessageRepository.insertIgnore(eq(approvalRequest.getId()),
-                eq(MessageType.ORDER_APPROVAL.name()), any(ZonedDateTime.class))).willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(approvalRequest.getId(), MessageType.ORDER_APPROVAL)).willReturn(false);
         given(restaurantRepository.findById(restaurantId)).willReturn(Optional.of(restaurant));
         given(restaurant.getRestaurantId()).willReturn(restaurantId);
         given(restaurantRepository.findRestaurantInfo(restaurantId, List.of(productId)))

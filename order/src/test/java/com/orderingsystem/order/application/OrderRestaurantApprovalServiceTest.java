@@ -3,7 +3,6 @@ package com.orderingsystem.order.application;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.never;
@@ -21,7 +20,6 @@ import com.orderingsystem.order.domain.model.Order;
 import com.orderingsystem.order.domain.model.outbox.MessageType;
 import com.orderingsystem.order.domain.model.saga.OrderSaga;
 import com.orderingsystem.order.domain.repository.OrderRepository;
-import com.orderingsystem.order.domain.repository.outbox.ProcessedMessageRepository;
 import com.orderingsystem.order.domain.repository.saga.OrderSagaRepository;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.Answers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,11 +38,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class OrderRestaurantApprovalServiceTest {
 
-    @Mock
+    @Mock(answer = Answers.CALLS_REAL_METHODS)
     private OrderRepository orderRepository;
 
     @Mock
-    private ProcessedMessageRepository processedMessageRepository;
+    private IdempotencyChecker idempotencyChecker;
 
     @Mock
     private PaymentOutboxHelper paymentOutboxHelper;
@@ -72,8 +71,8 @@ class OrderRestaurantApprovalServiceTest {
         Order order = orderOf(OrderStatus.ACCEPTED);
         OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
-                .willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_APPROVAL))
+                .willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
@@ -90,8 +89,8 @@ class OrderRestaurantApprovalServiceTest {
     @Test
     void shouldSkipApproval_whenMessageAlreadyProcessed() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
-                .willReturn(0);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_APPROVAL))
+                .willReturn(true);
 
         //when
         orderRestaurantApprovalService.approve(approvedResponse());
@@ -108,8 +107,8 @@ class OrderRestaurantApprovalServiceTest {
         //given
         OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, restaurantStatus);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
-                .willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_APPROVAL))
+                .willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
 
         //when
@@ -124,8 +123,8 @@ class OrderRestaurantApprovalServiceTest {
     @Test
     void shouldSkipApproval_whenSagaDoesNotExist() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
-                .willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_APPROVAL))
+                .willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.empty());
 
         //when
@@ -143,8 +142,8 @@ class OrderRestaurantApprovalServiceTest {
         Order order = orderOf(orderStatus);
         OrderSaga orderSaga = sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
-                .willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_APPROVAL))
+                .willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
@@ -162,8 +161,8 @@ class OrderRestaurantApprovalServiceTest {
         //given
         OrderSaga orderSaga = sagaOf(SagaStatus.COMPENSATING, SagaStatus.PROCESSING);
 
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
-                .willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_APPROVAL))
+                .willReturn(false);
         given(orderSagaRepository.findById(sagaId)).willReturn(Optional.of(orderSaga));
         given(orderRepository.findById(orderId)).willReturn(Optional.of(orderOf(OrderStatus.ACCEPTED)));
 
@@ -176,8 +175,8 @@ class OrderRestaurantApprovalServiceTest {
     @Test
     void shouldThrowOrderNotFoundException_whenOrderDoesNotExist() {
         //given
-        given(processedMessageRepository.insertIgnore(eq(messageId), eq(MessageType.RESTAURANT_APPROVAL.name()), any()))
-                .willReturn(1);
+        given(idempotencyChecker.isAlreadyProcessed(messageId, MessageType.RESTAURANT_APPROVAL))
+                .willReturn(false);
         given(orderSagaRepository.findById(sagaId))
                 .willReturn(Optional.of(sagaOf(SagaStatus.PROCESSING, SagaStatus.PROCESSING)));
         given(orderRepository.findById(orderId)).willReturn(Optional.empty());

@@ -24,9 +24,9 @@ public class PaymentRequestMessage {
     private PaymentOrderStatus paymentOrderStatus;
     private List<String> failureMessage;
 
-    public PaymentRequest toPaymentRequest() {
+    public PaymentRequest toPaymentRequest(UUID messageId) {
         return PaymentRequest.builder()
-                .id(this.getId())
+                .id(messageId)
                 .sagaId(this.getSagaId())
                 .orderId(this.getOrderId())
                 .customerId(this.getCustomerId())
