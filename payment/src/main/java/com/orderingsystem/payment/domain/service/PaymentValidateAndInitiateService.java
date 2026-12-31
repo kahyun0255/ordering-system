@@ -26,6 +26,11 @@ public class PaymentValidateAndInitiateService {
         payment.validatePayment(failureMessages);
         payment.initializePayment();
 
+        if (!failureMessages.isEmpty()) {
+            log.info("결제 금액 검증에 실패했습니다. Order Id : [{}]", payment.getOrderId());
+            return payment.fail(failureMessages);
+        }
+
         validateCreditEntry(payment, creditInfo, failureMessages);
         subtractCreditEntry(payment, creditInfo);
         updateCreditHistory(payment, creditHistories, paymentRequest);
