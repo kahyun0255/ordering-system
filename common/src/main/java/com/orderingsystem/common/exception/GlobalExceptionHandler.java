@@ -29,13 +29,14 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
-    public ErrorDTO handleDataIntegrityViolation(DataIntegrityViolationException e) {
-        log.error("유니크 키 중복 오류 발생", e);
+    public ResponseEntity<ErrorDTO> handleDataIntegrityViolation(DataIntegrityViolationException e) {
+        log.warn("유니크 키 중복 오류 발생", e);
 
-        return ErrorDTO.builder()
-                .code(HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase())
-                .message("Unexpected error")
-                .build();
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ErrorDTO.builder()
+                        .code(HttpStatus.CONFLICT.getReasonPhrase())
+                        .message("중복된 요청입니다.")
+                        .build());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
