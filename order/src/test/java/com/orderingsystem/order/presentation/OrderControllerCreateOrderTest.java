@@ -295,6 +295,65 @@ class OrderControllerCreateOrderTest {
         assertThat(orderRepository.count()).isEqualTo(0L);
     }
 
+    @DisplayName("주문 상품 목록이 비어 있으면 400을 반환하고 주문을 저장하지 않는다.")
+    @Test
+    void shouldReturn400_whenItemsAreEmpty() throws Exception {
+        //given
+        CreateOrderRequest createOrderRequest = CreateOrderRequest.builder()
+                .restaurantId(restaurantId)
+                .price(new BigDecimal("10.00"))
+                .items(List.of())
+                .address(OrderAddressRequest.builder()
+                        .street("street1")
+                        .postalCode("123-78")
+                        .city("city1")
+                        .build())
+                .build();
+        String token = buildToken(customerId, "access", issuer, Instant.now().plusSeconds(100000));
+
+        //when, then
+        mockMvc.perform(
+                        post("/api/orders")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                .content(objectMapper.writeValueAsString(createOrderRequest))
+                                .contentType(MediaType.APPLICATION_JSON)
+                )
+                .andExpect(status().isBadRequest());
+
+        assertThat(orderRepository.count()).isEqualTo(0L);
+    }
+
+    @DisplayName("주소의 우편번호가 10자를 넘으면 400을 반환한다.")
+    @Test
+    void shouldReturn400_whenPostalCodeIsLongerThan10() throws Exception {
+        //given
+        CreateOrderRequest createOrderRequest = CreateOrderRequest.builder()
+                .restaurantId(restaurantId)
+                .price(new BigDecimal("10.00"))
+                .items(List.of(OrderItemRequest.builder()
+                        .productId(UUID.randomUUID())
+                        .quantity(1)
+                        .price(new BigDecimal("10.00"))
+                        .subTotal(new BigDecimal("10.00"))
+                        .build()))
+                .address(OrderAddressRequest.builder()
+                        .street("street1")
+                        .postalCode("12345678901")
+                        .city("city1")
+                        .build())
+                .build();
+        String token = buildToken(customerId, "access", issuer, Instant.now().plusSeconds(100000));
+
+        //when, then
+        mockMvc.perform(
+                        post("/api/orders")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                .content(objectMapper.writeValueAsString(createOrderRequest))
+                                .contentType(MediaType.APPLICATION_JSON)
+                )
+                .andExpect(status().isBadRequest());
+    }
+
     private CreateOrderRequest getCreateOrderRequest(UUID restaurantId, UUID productId1, Money product1Price,
                                                      UUID productId2, Money product2Price, List<Long> couponIds) {
         return CreateOrderRequest.builder()

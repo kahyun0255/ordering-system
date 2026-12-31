@@ -1,8 +1,8 @@
 package com.orderingsystem.order.presentation.request;
 
 import com.orderingsystem.order.application.dto.request.OrderAddressApplicationRequest;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -13,15 +13,15 @@ import lombok.Getter;
 public class OrderAddressRequest {
 
     @NotNull
-    @Max(value = 50)
+    @Size(max = 50)
     private final String street;
 
     @NotNull
-    @Max(value = 10)
+    @Size(max = 10)
     private final String postalCode;
 
     @NotNull
-    @Max(value = 50)
+    @Size(max = 50)
     private final String city;
 
     public OrderAddressApplicationRequest toApplicationRequest(){
