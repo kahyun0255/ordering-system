@@ -197,8 +197,7 @@ public class Order extends AggregateRoot {
     }
 
     public OrderCancelledEvent requestCancelByCustomer(List<String> failureMessages) {
-        if (orderStatus != OrderStatus.PENDING && orderStatus != OrderStatus.PAID
-                && orderStatus != OrderStatus.ACCEPTED) {
+        if (orderStatus != OrderStatus.PENDING && orderStatus != OrderStatus.PAID) {
             throw new OrderDomainException("주문을 취소할 수 없는 상태입니다.");
         }
         orderStatus = OrderStatus.CANCELLING;

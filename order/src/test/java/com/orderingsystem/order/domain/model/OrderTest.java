@@ -524,18 +524,6 @@ class OrderTest {
         assertThat(order.getOrderStatus()).isEqualTo(orderStatus);
     }
 
-    private Order orderOf(OrderStatus orderStatus) {
-        return Order.builder()
-                .id(UUID.randomUUID())
-                .customerId(UUID.randomUUID())
-                .restaurantId(UUID.randomUUID())
-                .address(UUID.randomUUID())
-                .items(List.of(getOrderItem()))
-                .price(new Money(new BigDecimal("2.00")))
-                .orderStatus(orderStatus)
-                .build();
-    }
-
     @DisplayName("Order Status가 PAID 상태면 CANCELLING 상태로 갱신할 수 있다.")
     @Test
     void updateOrderStatusToCancelling_whenOrderStatusIsPaid() {
@@ -662,6 +650,45 @@ class OrderTest {
 
         // then
         assertThat(failureMessageList).isEqualTo(failureMessages);
+    }
+
+    @DisplayName("레스토랑이 접수한(ACCEPTED) 주문은 고객이 취소할 수 없다.")
+    @Test
+    void shouldThrowOrderDomainException_whenCustomerCancelsAcceptedOrder() {
+        //given
+        Order order = orderOf(OrderStatus.ACCEPTED);
+
+        //when, then
+        assertThatThrownBy(() -> order.requestCancelByCustomer(new ArrayList<>()))
+                .isInstanceOf(OrderDomainException.class)
+                .hasMessage("주문을 취소할 수 없는 상태입니다.");
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.ACCEPTED);
+    }
+
+    @DisplayName("PENDING, PAID 주문은 고객이 취소 요청하면 CANCELLING이 된다.")
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"PENDING", "PAID"})
+    void shouldChangeToCancelling_whenCustomerCancelsPendingOrPaidOrder(OrderStatus orderStatus) {
+        //given
+        Order order = orderOf(orderStatus);
+
+        //when
+        order.requestCancelByCustomer(new ArrayList<>());
+
+        //then
+        assertThat(order.getOrderStatus()).isEqualTo(OrderStatus.CANCELLING);
+    }
+
+    private Order orderOf(OrderStatus orderStatus) {
+        return Order.builder()
+                .id(UUID.randomUUID())
+                .customerId(UUID.randomUUID())
+                .restaurantId(UUID.randomUUID())
+                .address(UUID.randomUUID())
+                .items(List.of(getOrderItem()))
+                .price(new Money(new BigDecimal("2.00")))
+                .orderStatus(orderStatus)
+                .build();
     }
 
     private static Order getOrder() {
