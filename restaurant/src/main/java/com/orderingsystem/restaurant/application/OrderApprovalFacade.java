@@ -6,6 +6,7 @@ import com.orderingsystem.restaurant.domain.model.Restaurant;
 import com.orderingsystem.restaurant.domain.model.RestaurantStatus;
 import com.orderingsystem.restaurant.domain.repository.RestaurantRepository;
 import com.orderingsystem.restaurant.domain.service.RestaurantStatusValidatorService;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +26,6 @@ public class OrderApprovalFacade {
 
     public void approve(UUID orderId, UUID restaurantId, UUID ownerId) {
         log.info("[{}] 유저가 [{}] 레스토랑의 [{}] 주문 승인 처리 시작.", ownerId, restaurantId, orderId);
-
 
         if (!restaurantAccessValidatorService.isRestaurantOwnership(ownerId, restaurantId)) {
             throw new AccessDeniedException("해당 레스토랑의 주문을 승인할 권한이 없습니다.");
@@ -47,9 +47,10 @@ public class OrderApprovalFacade {
         Restaurant restaurant = getRestaurant(restaurantId);
         restaurantStatusValidatorService.validateActive(restaurant, orderId);
 
-        orderApprovalService.reject(restaurantId, orderId, ownerId);
+        Map<Object, Object> confirmed = inventoryFacade.getConfirmed(orderId);
+        orderApprovalService.reject(restaurantId, orderId, ownerId, confirmed);
 
-        inventoryFacade.cancel(orderId);
+        inventoryFacade.restoreConfirmedCache(confirmed, orderId);
     }
 
     private Restaurant getRestaurant(UUID restaurantId) {

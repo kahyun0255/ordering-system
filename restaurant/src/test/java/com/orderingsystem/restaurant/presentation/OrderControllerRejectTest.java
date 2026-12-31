@@ -359,7 +359,7 @@ class OrderControllerRejectTest extends ControllerTestSupport {
                                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("Bad Request"))
-                .andExpect(jsonPath("$.message").value("주문을 승인할 수 없는 상태입니다."));
+                .andExpect(jsonPath("$.message").value("주문을 거절할 수 없는 상태입니다."));
 
         Optional<OrderApproval> afterOrderApproval = orderApprovalRepository.findByOrderId(orderApproval.getOrderId());
         assertThat(afterOrderApproval).isPresent();

@@ -8,6 +8,7 @@ import com.orderingsystem.restaurant.domain.exception.RestaurantDomainException;
 import com.orderingsystem.restaurant.domain.exception.RestaurantNotFoundException;
 import com.orderingsystem.restaurant.domain.model.OrderApproval;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,6 +23,7 @@ public class OrderApprovalService {
     private final OrderApprovalRepository orderApprovalRepository;
     private final OrderOutboxHelper orderOutboxHelper;
     private final RestaurantDataMapper restaurantDataMapper;
+    private final InventoryService inventoryService;
 
     @Transactional
     public void approval(UUID restaurantId, UUID orderId, UUID ownerId) {
@@ -39,10 +41,11 @@ public class OrderApprovalService {
     }
 
     @Transactional
-    public void reject(UUID restaurantId, UUID orderId, UUID ownerId) {
+    public void reject(UUID restaurantId, UUID orderId, UUID ownerId, Map<Object, Object> confirmed) {
         OrderApproval orderApproval = getOrderApproval(restaurantId, orderId);
         UUID sagaId = getSagaId(orderApproval);
         OrderRejectedEvent orderRejectedEvent = orderApproval.reject();
+        inventoryService.restore(confirmed);
 
         orderOutboxHelper.saveOrderOutboxMessage(
                 restaurantDataMapper.restaurantApprovalEventToOrderEventPayload(orderRejectedEvent),

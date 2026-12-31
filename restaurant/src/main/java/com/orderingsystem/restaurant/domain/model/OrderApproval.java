@@ -55,7 +55,7 @@ public class OrderApproval extends BaseEntity {
     public OrderRejectedEvent reject() {
         if (!this.status.equals(OrderApprovalStatus.ACCEPTED)) {
             log.info("{} 레스토랑에서 {} 주문을 거절할 수 없는 상태입니다. 상태 : {}", this.restaurantId, this.orderId, this.status);
-            throw new IllegalArgumentException("주문을 승인할 수 없는 상태입니다.");
+            throw new IllegalArgumentException("주문을 거절할 수 없는 상태입니다.");
         }
         this.status = OrderApprovalStatus.REJECTED;
 
