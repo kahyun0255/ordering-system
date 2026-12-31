@@ -13,4 +13,5 @@ public interface CreditEntryRepository extends JpaRepository<CreditEntry, UUID> 
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<CreditEntry> findByCustomerId(UUID customerId);
+
 }

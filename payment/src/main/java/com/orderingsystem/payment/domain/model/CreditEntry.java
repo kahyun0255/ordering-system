@@ -8,6 +8,7 @@ import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.UUID;
@@ -21,7 +22,8 @@ import lombok.NoArgsConstructor;
 @Builder
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
-@Table(name = "credit_entry")
+@Table(name = "credit_entry",
+        uniqueConstraints = @UniqueConstraint(name = "uk_credit_entry_customer_id", columnNames = "customer_id"))
 @Entity
 public class CreditEntry extends BaseEntity {
 
