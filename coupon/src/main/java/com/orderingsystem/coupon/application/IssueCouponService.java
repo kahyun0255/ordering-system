@@ -77,7 +77,7 @@ public class IssueCouponService {
         try {
             rollbackIssuance(couponId, userId);
         } catch (Exception e) {
-            log.error("쿠폰 발급 롤백 실패. Redis 재고 수동 확인 필요. CouponId : [{}], UserId : [{}]", couponId, userId);
+            log.error("쿠폰 발급 롤백 실패. Redis 재고 수동 확인 필요. CouponId : [{}], UserId : [{}]", couponId, userId, e);
         }
     }
 

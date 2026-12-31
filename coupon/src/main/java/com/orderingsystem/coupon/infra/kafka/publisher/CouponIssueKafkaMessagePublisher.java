@@ -35,7 +35,7 @@ public class CouponIssueKafkaMessagePublisher implements CouponIssueMessagePubli
         try {
             String message = objectMapper.writeValueAsString(couponIssueMessage);
             return kafkaProducer.send(topicName, key, message)
-                    .thenAccept(result -> log.info("CouponIssueKAfkaMEssagePublisher Kafka Message 전송 성공, Offset : {}",
+                    .thenAccept(result -> log.info("CouponIssueKafkaMessagePublisher Kafka Message 전송 성공. Offset : {}",
                             result.getRecordMetadata().offset()));
         } catch (JsonProcessingException e) {
             log.error("CouponIssueKafkaMessagePublisher json 변환 에러", e);
