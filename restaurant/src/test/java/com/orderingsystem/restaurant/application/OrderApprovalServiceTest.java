@@ -17,6 +17,7 @@ import com.orderingsystem.restaurant.domain.exception.RestaurantDomainException;
 import com.orderingsystem.restaurant.domain.exception.RestaurantNotFoundException;
 import com.orderingsystem.restaurant.domain.model.OrderApproval;
 import com.orderingsystem.restaurant.domain.repository.OrderApprovalRepository;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -37,6 +38,9 @@ class OrderApprovalServiceTest {
 
     @Mock
     private RestaurantDataMapper restaurantDataMapper;
+
+    @Mock
+    private InventoryService inventoryService;
 
     @InjectMocks
     private OrderApprovalService orderApprovalService;
@@ -104,12 +108,14 @@ class OrderApprovalServiceTest {
         given(orderApproval.reject()).willReturn(orderRejectedEvent);
         given(orderRejectedEvent.getOrderApproval()).willReturn(orderApproval);
         given(orderApproval.getStatus()).willReturn(OrderApprovalStatus.REJECTED);
+        Map<Object, Object> confirmed = Map.of(UUID.randomUUID().toString(), "2");
 
         //when
-        orderApprovalService.reject(restaurantId, orderId, ownerId);
+        orderApprovalService.reject(restaurantId, orderId, ownerId, confirmed);
 
         //then
         then(orderApproval).should().reject();
+        then(inventoryService).should().restore(confirmed);
         then(orderOutboxHelper).should()
                 .saveOrderOutboxMessage(any(), eq(OrderApprovalStatus.REJECTED), eq(sagaId));
     }
@@ -126,7 +132,7 @@ class OrderApprovalServiceTest {
                 .willReturn(Optional.empty());
 
         //when, then
-        assertThatThrownBy(() -> orderApprovalService.reject(restaurantId, orderId, ownerId))
+        assertThatThrownBy(() -> orderApprovalService.reject(restaurantId, orderId, ownerId, Map.of()))
                 .isInstanceOf(RestaurantNotFoundException.class)
                 .hasMessage("주문 내역을 찾을 수 없습니다.");
     }
@@ -167,12 +173,13 @@ class OrderApprovalServiceTest {
         given(orderApproval.getSagaId()).willReturn(null);
 
         //when, then
-        assertThatThrownBy(() -> orderApprovalService.reject(restaurantId, orderId, ownerId))
+        assertThatThrownBy(() -> orderApprovalService.reject(restaurantId, orderId, ownerId, Map.of()))
                 .isInstanceOf(RestaurantDomainException.class)
                 .hasMessage("주문 접수 정보에 Saga Id가 없습니다.");
 
         then(orderApproval).should(never()).reject();
         then(orderOutboxHelper).shouldHaveNoInteractions();
+        then(inventoryService).should(never()).restore(any());
     }
 
 }

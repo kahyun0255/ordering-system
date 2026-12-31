@@ -71,15 +71,22 @@ public class InventoryFacade {
         stockCachePort.cancelReservation(history, sagaId);
     }
 
-    public void cancel(UUID orderId) {
+    public Map<Object, Object> getConfirmed(UUID orderId) {
         Map<Object, Object> confirmed = stockCachePort.getConfirmed(orderId);
         if (confirmed == null || confirmed.isEmpty()) {
-            log.warn("복구할 재고 내역이 없습니다. sagaId = {}", orderId);
-            return;
+            log.warn("복구할 확정 재고 내역이 없습니다. OrderId : [{}]", orderId);
+            return Map.of();
         }
+        return confirmed;
+    }
 
-        inventoryService.restore(confirmed);
-        stockCachePort.restoreConfirmed(confirmed, orderId);
+    public void restoreConfirmedCache(Map<Object, Object> confirmed, UUID orderId) {
+        try {
+            stockCachePort.restoreConfirmed(confirmed, orderId);
+        } catch (Exception e) {
+            // DB 재고는 이미 복구되어 커밋되었으므로, Redis는 재고 동기화 스케줄러가 DB 기준으로 맞춘다.
+            log.error("Redis 재고 복구 실패. 재고 동기화 스케줄러가 DB 기준으로 맞춥니다. OrderId : [{}]", orderId, e);
+        }
     }
 
     public int releaseExpiredReservations(long nowEpochSecond, int limit) {

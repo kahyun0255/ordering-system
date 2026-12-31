@@ -2,6 +2,7 @@ package com.orderingsystem.restaurant.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -219,6 +220,34 @@ class InventoryFacadeTest {
         InOrder inOrder = inOrder(inventoryService, stockCachePort);
         then(inventoryService).should(inOrder).cancelReservation(productRequest);
         then(stockCachePort).should(inOrder).cancelReservation(history, productRequest.getSagaId());
+    }
+
+    @DisplayName("Redis 재고 복구가 실패해도 예외를 던지지 않는다.")
+    @Test
+    void shouldNotThrow_whenRestoreConfirmedCacheFails() {
+        //given
+        UUID orderId = UUID.randomUUID();
+        Map<Object, Object> confirmed = Map.of(UUID.randomUUID().toString(), "2");
+        willThrow(new RuntimeException("redis down"))
+                .given(stockCachePort).restoreConfirmed(confirmed, orderId);
+
+        //when, then
+        assertDoesNotThrow(() -> inventoryFacade.restoreConfirmedCache(confirmed, orderId));
+        then(stockCachePort).should().restoreConfirmed(confirmed, orderId);
+    }
+
+    @DisplayName("확정 재고 내역이 없으면 빈 맵을 반환한다.")
+    @Test
+    void shouldReturnEmptyMap_whenConfirmedStockDoesNotExist() {
+        //given
+        UUID orderId = UUID.randomUUID();
+        given(stockCachePort.getConfirmed(orderId)).willReturn(Map.of());
+
+        //when
+        Map<Object, Object> result = inventoryFacade.getConfirmed(orderId);
+
+        //then
+        assertThat(result).isEmpty();
     }
 
     private ProductRequest productRequest() {
