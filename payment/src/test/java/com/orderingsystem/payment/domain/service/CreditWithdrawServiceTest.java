@@ -98,4 +98,37 @@ class CreditWithdrawServiceTest {
                 .hasMessage("잔액이 부족합니다.");
     }
 
+    @DisplayName("출금액이 잔액과 같으면 전액 출금되고 잔액은 0이 된다.")
+    @Test
+    void shouldWithdrawAllBalance_whenWithdrawalAmountEqualsBalance() {
+        //given
+        UUID userId = UUID.randomUUID();
+
+        CreditEntry entry = CreditEntry.builder()
+                .id(UUID.randomUUID())
+                .customerId(userId)
+                .totalCreditAmount(new Money(new BigDecimal("1000.00")))
+                .build();
+
+        Money money = new Money(new BigDecimal("1000.00"));
+
+        List<CreditHistory> histories = List.of(
+                CreditHistory.builder()
+                        .customerId(userId)
+                        .type(TransactionType.CREDIT)
+                        .amount(new Money(new BigDecimal("1000.00")))
+                        .build()
+        );
+
+        List<String> failureMessage = new ArrayList<>();
+
+        //when
+        CreditEvent creditEvent = creditWithdrawService.withdraw(entry, money, histories, failureMessage);
+
+        //then
+        assertThat(creditEvent.getCreditEntry().getTotalCreditAmount()).isEqualTo(Money.ZERO);
+        assertThat(creditEvent.getCreditHistory().getType()).isEqualTo(TransactionType.DEBIT);
+        assertThat(creditEvent.getCreditHistory().getAmount()).isEqualTo(money);
+    }
+
 }

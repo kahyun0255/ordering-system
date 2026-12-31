@@ -30,11 +30,10 @@ public class CreditWithdrawService {
 
         validateCreditHistoryService.validateCreditHistory(creditInfo, creditHistories, failureMessages);
 
-        if (entry.getTotalCreditAmount().isGreaterThan(money)) {
-            entry.subtractCreditAmount(money);
-        } else {
+        if (money.isGreaterThan(entry.getTotalCreditAmount())) {
             throw new IllegalArgumentException("잔액이 부족합니다.");
         }
+        entry.subtractCreditAmount(money);
 
         CreditHistory creditHistory = CreditHistory.builder()
                 .orderId(null)
