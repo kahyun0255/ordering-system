@@ -2,6 +2,7 @@ package com.orderingsystem.order.presentation.request;
 
 import com.orderingsystem.order.application.dto.request.OrderItemApplicationRequest;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.util.UUID;
 import lombok.AllArgsConstructor;
@@ -17,6 +18,7 @@ public class OrderItemRequest {
     private final UUID productId;
 
     @NotNull
+    @Positive
     private final Integer quantity;
 
     @NotNull

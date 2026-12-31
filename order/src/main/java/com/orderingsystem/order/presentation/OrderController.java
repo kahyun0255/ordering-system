@@ -6,6 +6,7 @@ import com.orderingsystem.order.application.OrderTrackingService;
 import com.orderingsystem.order.application.dto.response.CreateOrderResponse;
 import com.orderingsystem.order.application.dto.response.OrderStatusResponse;
 import com.orderingsystem.order.presentation.request.CreateOrderRequest;
+import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,7 +30,7 @@ public class OrderController {
     private final OrderTrackingService orderTrackingService;
 
     @PostMapping
-    public ResponseEntity<CreateOrderResponse> createOrder(@RequestBody CreateOrderRequest createOrderRequest,
+    public ResponseEntity<CreateOrderResponse> createOrder(@Valid @RequestBody CreateOrderRequest createOrderRequest,
                                                            @RequestHeader("Authorization") String authorizationHeader) {
         UUID customerId = commonJwtUtil.getUserIdFromToken(authorizationHeader);
 
